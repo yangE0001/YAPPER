@@ -3,11 +3,11 @@ import {
   validImageModel,
   vertexInfo,
   requestPhoto,
-} from './vertex.js?v=0.1.0-beta.9';
+} from './vertex.js?v=0.1.0-beta.10';
 // SillyTavern extension entry. All UI lives in a separate, same-origin document.
 const ctx = () => window.SillyTavern.getContext();
 const url = new URL('./feed.html', import.meta.url);
-url.searchParams.set('v', '0.1.0-beta.9');
+url.searchParams.set('v', '0.1.0-beta.10');
 let frame,
   openPending = false;
 const stModule = (name) => import('/scripts/' + name + '.js').catch(() => ({}));

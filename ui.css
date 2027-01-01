@@ -1871,3 +1871,46 @@ main[data-page='dm'] ~ #toast {
   font-size: 14px;
   line-height: 1.5;
 }
+
+.post footer {
+  gap: 3px;
+}
+.post footer button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.audienceCount {
+  font-variant-numeric: tabular-nums;
+}
+.postStats {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.postStats button {
+  white-space: nowrap;
+}
+@media (max-width: 355px) {
+  .post footer button {
+    min-width: 29px;
+    gap: 2px;
+  }
+  .post footer svg {
+    width: 17px;
+    height: 17px;
+  }
+  .audienceCount {
+    font-size: 11px;
+  }
+}
+#autoForm .loginBox {
+  margin: 14px 0 8px;
+  padding: 10px 12px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+#autoForm .loginBox > label {
+  font-weight: bold;
+}
+#autoForm #loginOptions label {
+  min-height: 36px;
+}

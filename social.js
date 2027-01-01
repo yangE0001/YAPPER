@@ -756,6 +756,77 @@ function topicCategory(text) {
   if (/노래|그림|공연|독서/.test(text)) return '문화';
   return '일상';
 }
+// Derive the same fictional audience for an old or new post on each device
+// reload. No synthetic followers, notifications or post records are created.
+function audienceRandom(key) {
+  const text = host.id + '|' + key;
+  let seed = 2166136261;
+  for (let i = 0; i < text.length; i++)
+    seed = Math.imul(seed ^ text.charCodeAt(i), 16777619);
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x ^= x + Math.imul(x ^ (x >>> 7), 61 | x);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function postCounts(p, replies, quotes) {
+  const random = audienceRandom('post|' + p.id + '|' + p.stamp);
+  const roll = random();
+  const [replyRange, spreadRange, likeRange] =
+    roll < 0.03
+      ? [
+          [100, 2000],
+          [500, 10000],
+          [3000, 100000],
+        ]
+      : roll < 0.2
+        ? [
+            [10, 150],
+            [50, 800],
+            [300, 5000],
+          ]
+        : [
+            [0, 5],
+            [0, 12],
+            [2, 80],
+          ];
+  const sample = ([min, max]) => min + Math.floor(random() * (max - min + 1));
+  const spread = sample(spreadRange);
+  const quoted = Math.round(spread * random() * 0.5);
+  return {
+    replies: replies + sample(replyRange),
+    shares: p.shares.length + spread - quoted,
+    quotes: quotes + quoted,
+    likes: p.likes.length + sample(likeRange),
+  };
+}
+function shortCount(n) {
+  if (n < 1000) return String(n);
+  const unit = n >= 10000 ? 10000 : 1000;
+  return Math.floor((n * 10) / unit) / 10 + (unit === 10000 ? '만' : '천');
+}
+function countedIcon(icon, n) {
+  return (
+    icon +
+    '<span class="audienceCount" title="' +
+    n.toLocaleString('ko-KR') +
+    '">' +
+    shortCount(n) +
+    '</span>'
+  );
+}
+function trendVolume(key, count) {
+  const random = audienceRandom('trend|' + key);
+  // The first visible example can represent a much larger conversation.
+  return (
+    count +
+    9 +
+    Math.floor(6900 * random() ** 2) +
+    (count - 1) * (50 + Math.floor(900 * random()))
+  );
+}
+
 function trending(posts) {
   const map = new Map(),
     now = Date.now();
@@ -807,7 +878,8 @@ function trending(posts) {
   const rows = [...map.values()]
     .filter((t) => t.tag || t.count >= 2)
     .sort((a, b) => b.score - a.score);
-  // The background volume belongs to fictional directory topics only.
+  for (const row of rows) row.volume = trendVolume(row.key, row.count);
+  // Directory-only topics use the existing live clock.
   // Keep it stable throughout a minute without creating posts or API calls.
   const minute = Math.floor(now / 60000);
   const background = [];
@@ -845,7 +917,9 @@ function trendMenu(i) {
     header(x(t.word), 'sheet') +
       (t.virtual
         ? '<div class=info>야퍼 가상 트렌드야. 게시물 수는 분위기를 위해 만든 가상 수치고, 대표 글을 검색할 수 있어.</div>'
-        : '<div class=info>현재 채팅에서 볼 수 있는 최근 게시물 최대 500개에서 집계했어.</div>') +
+        : '<div class=info>가상 집계를 포함한 수치야. 이 채팅에서 최근 게시물 최대 500개 중 ' +
+          t.count.toLocaleString('ko-KR') +
+          '개에 이 주제가 나왔어.</div>') +
       option('hideTrend(' + i + ')', 17, '이 트렌드에 관심 없음') +
       option("dismiss('sheet')", 21, '취소'),
   );
@@ -877,9 +951,8 @@ function trendList(posts) {
               '</b>' +
               (t.count
                 ? '<span>게시물 ' +
-                  t.count.toLocaleString('ko-KR') +
-                  '개' +
-                  (t.virtual ? ' · 가상 집계' : '') +
+                  (t.volume ?? t.count).toLocaleString('ko-KR') +
+                  '개 · 가상 집계' +
                   '</span>'
                 : ''),
             'trendBody',
@@ -1198,14 +1271,14 @@ function dmConversation() {
     '>보내기</button></form>'
   );
 }
-function postDetails(p, quotes) {
+function postDetails(p, counts) {
   const stats = [
-    [p.shares.length, '재게시', 'peopleList(' + p.id + ')'],
-    [quotes, '인용', "go('quotes'," + p.id + ')'],
-    [p.likes.length, '마음', 'peopleList(' + p.id + ')'],
+    [counts.shares, '재게시', 'peopleList(' + p.id + ')'],
+    [counts.quotes, '인용', "go('quotes'," + p.id + ')'],
+    [counts.likes, '마음', 'peopleList(' + p.id + ')'],
   ]
     .filter(([n]) => n)
-    .map(([n, t, a]) => btn(a, '<b>' + n + '</b> ' + t))
+    .map(([n, t, a]) => btn(a, '<b>' + n.toLocaleString('ko-KR') + '</b> ' + t))
     .join('');
   return (
     '<div class=postStamp>' +

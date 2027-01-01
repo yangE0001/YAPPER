@@ -424,6 +424,7 @@ function peopleList(id) {
   let p = find(id);
   sheet(
     header('반응', 'sheet') +
+      '<div class=info>표시된 수에는 가상 반응이 포함돼. 목록에는 야퍼에서 직접 반응한 계정만 보여.</div>' +
       ['likes', 'shares']
         .map(
           (k, i) =>
@@ -460,7 +461,7 @@ function card(p) {
     ref = find(p.ref),
     linked = P.filter((j) => j.ref === id && viewable(j)),
     r = linked.filter((j) => j.k === 1).length,
-    quotes = linked.length - r;
+    counts = postCounts(p, r, linked.length - r);
   const meta = btn(
     "go('profile'," + u + ')',
     '<b>' +
@@ -508,20 +509,25 @@ function card(p) {
         '</div>'
       : '') +
     (p.k === 2 ? target(ref) : '') +
-    (focus ? postDetails(p, quotes) : '') +
+    (focus ? postDetails(p, counts) : '') +
     '<footer>' +
-    btn('edit(1,' + id + ')', ic(5) + (r || ''), '', '답글') +
+    btn(
+      'edit(1,' + id + ')',
+      countedIcon(ic(5), counts.replies),
+      '',
+      '답글 ' + counts.replies + '개',
+    ) +
     btn(
       'quoteMenu(' + id + ')',
-      ic(6) + (p.shares.length + quotes || ''),
+      countedIcon(ic(6), counts.shares + counts.quotes),
       has(p.shares, me) ? 'reshare' : '',
-      '재게시 및 인용',
+      '재게시 ' + counts.shares + '개, 인용 ' + counts.quotes + '개',
     ) +
     btn(
       'reaction(' + id + ",'likes')",
-      ic(7, has(p.likes, me)) + (p.likes.length || ''),
+      countedIcon(ic(7, has(p.likes, me)), counts.likes),
       'heartbtn ' + (has(p.likes, me) ? 'liked' : ''),
-      '마음',
+      '마음 ' + counts.likes + '개',
     ) +
     btn(
       'reaction(' + id + ",'saved')",
@@ -803,7 +809,9 @@ function draw() {
     const p = find(arg);
     panel =
       '<div class=info>' +
-      (mode === 'thread' ? '대화' : '인용한 글') +
+      (mode === 'thread'
+        ? '대화'
+        : '인용한 글 · 가상 집계는 목록에서 제외돼.') +
       '</div>';
     list = list.filter(
       (p) => p.ref === arg && (mode === 'quotes' ? p.k === 2 : p.k === 1),
@@ -936,7 +944,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.9 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.10 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -989,6 +997,7 @@ function change(i, tmp = false) {
   }
   S.recent = [...new Set([me, ...S.recent])].filter((j) => j !== i).slice(0, 2);
   me = i;
+  resetLoginClock();
   recommendations = null;
   searchFollowed = false;
   searches.clear();
@@ -1156,7 +1165,7 @@ function settingsTransaction(change) {
         tx.abort();
         return;
       }
-      const { who, theme, behavior, ...data } = change.values;
+      const { who, theme, behavior, login, ...data } = change.values;
       if (change.all) {
         nextShared = { rev: (shared?.rev || 0) + 1, data };
         store.put(nextShared, sharedKey);
@@ -1167,6 +1176,7 @@ function settingsTransaction(change) {
           base: nextShared?.rev,
           accounts: who.map((i) => A[i].key),
           behavior,
+          login,
           data: change.all ? null : data,
         };
         store.put(nextLocal, localKey);
@@ -1178,6 +1188,7 @@ function settingsTransaction(change) {
   });
 }
 function useSettings(records) {
+  const wasEnabled = C && loginEnabled();
   shared = records.shared;
   local = records.local;
   const override = local?.base === shared?.rev && local?.data;
@@ -1192,8 +1203,16 @@ function useSettings(records) {
     ...values,
     who,
     behavior: local?.behavior ?? {},
+    login: {
+      enabled: false,
+      post: true,
+      quote: true,
+      minutes: 10,
+      ...local?.login,
+    },
     theme: S.theme ?? S.config?.theme ?? '',
   };
+  resetLoginClock(wasEnabled === false);
 }
 async function refreshSettings(force = false) {
   const records = await settingsTransaction();
@@ -1356,6 +1375,10 @@ function readContextForm() {
 }
 function toggleContext() {
   $('sharedHint').hidden = !host.defaultMode && $('scope').value !== 'all';
+  if ($('loginOptions')) {
+    $('loginOptions').hidden = !$('loginEnabled').checked;
+    $('loginAutoHint').hidden = $('on').checked;
+  }
   $('chatOptions').hidden = !$('chat').checked;
   $('loreOptions').hidden = !$('lore').checked;
   $('books').hidden = $('bookMode').value !== 'pick';
@@ -1521,7 +1544,7 @@ function settings(values = C) {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.9</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.10</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
  <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>
@@ -1531,7 +1554,7 @@ function settings(values = C) {
      : `<label class=row>저장 범위<select id=scope aria-label="저장 범위"><option value=local>이 채팅만</option><option value=all>모든 채팅</option></select></label>
  ${shared || legacyPreset ? btn('loadPreset()', '공통 설정 불러오기', 'blue') : ''}`
  }
- <div id=sharedHint class=muted>기존 채팅과 새 채팅의 API, 참조 범위, 자동 생성 설정을 함께 바꿔. 활동 계정과 테마는 채팅별로 유지돼.</div>
+ <div id=sharedHint class=muted>기존 채팅과 새 채팅의 API, 참조 범위, 자동 생성 설정을 함께 바꿔. 활동 계정, 로그인 계정 자동 글·인용과 테마는 채팅별로 유지돼.</div>
  <div id=used class=muted></div>
  <details open><summary>텍스트 API</summary>
  <select aria-label="텍스트 연결" id=profile>${apiOptions(values.profile)}</select>
@@ -1562,6 +1585,19 @@ function settings(values = C) {
  <label class=row>하루 텍스트 한도<input id=limit type=number min=0 max=300 value="${values.limit}"></label>
  <div ${host.defaultMode ? 'hidden' : ''}><h3>자동 활동 계정</h3><div class=crop>${choices.map((i) => check('who' + i, x(A[i].name) + ' · ' + (A[i].type === 'persona' ? '페르소나' : '캐릭터'), has(values.who, i))).join('')}</div></div>
  <h3>자동 활동 종류</h3>${[...labels, '재게시', '마음', '팔로우 / 취소', '쪽지 발송'].map((s, i) => check('what' + i, s, has(values.what, i))).join('')}
+ ${
+   host.defaultMode
+     ? ''
+     : `<div class=loginBox>
+ ${check('loginEnabled', '로그인 계정 자동 글·인용', values.login.enabled)}
+ <div class=muted>이 채팅에서 야퍼에 로그인한 계정을 따라가. 위 계정 목록에 체크하지 않아도 돼.</div>
+ <div id=loginOptions>
+ ${check('loginPost', '새 글', values.login.post) + check('loginQuote', '인용', values.login.quote)}
+ <label class=row>작성 간격 (분)<input type=number id=loginMinutes min=1 max=1440 value="${values.login.minutes}"></label>
+ <div id=loginAutoHint class=blue>위의 자동 생성도 켜 줘.</div>
+ <div class=muted>작성 간격은 따로 계산하고 하루 텍스트 한도는 같이 써. 둘 다 켜면 새 글과 인용을 번갈아 시도해. 계정별 ‘자동 활동 안 함’은 유지돼.</div>
+ </div></div>`
+ }
  <div class=muted>피드를 열었을 때만 자동으로 활동해. 하루 사용량은 같은 브라우저의 실리태번 사용자 기준이야.</div></details>
  <details><summary>세계관과 언어</summary>
  ${[
@@ -1633,11 +1669,31 @@ async function applySettings() {
   const val = (k) => $(k).checked,
     num = (k) =>
       Math.min(+$(k).max, Math.max(+$(k).min, Math.floor(+$(k).value)));
+  const login = host.defaultMode
+    ? C.login
+    : {
+        enabled: val('loginEnabled'),
+        post: val('loginPost'),
+        quote: val('loginQuote'),
+        minutes: num('loginMinutes'),
+      };
+  if (login.enabled && !login.post && !login.quote)
+    return tell('로그인 계정의 새 글 또는 인용을 선택해 줘.');
+  if (
+    login.enabled &&
+    val('on') &&
+    behaviorDraft[A[me].key]?.pace === 'off' &&
+    (!C.login.enabled || !C.on)
+  )
+    return tell(
+      '현재 계정은 자동 활동 안 함이야. 계정별 성격과 활동에서 간격을 선택해 줘.',
+    );
   if ($('image').value !== 'off' && !host.validImageModel(selectedModel()))
     return tell('이미지 모델을 선택하거나 Imagen 모델 ID를 확인해 줘.');
   if (
     val('on') &&
     !val('npc') &&
+    !login.enabled &&
     !people().some(
       (i) =>
         A[i].type !== 'npc' &&
@@ -1646,10 +1702,14 @@ async function applySettings() {
     )
   )
     return tell('자동 활동이 가능한 계정을 하나 이상 선택해 줘.');
-  if (val('on') && ![0, 1, 2, 3, 4, 5, 6].some((i) => val('what' + i)))
+  if (
+    val('on') &&
+    (all || !login.enabled) &&
+    ![0, 1, 2, 3, 4, 5, 6].some((i) => val('what' + i))
+  )
     return tell('자동으로 할 활동을 하나 이상 선택해 줘.');
   const prior = C.on;
-  const next = { ...C, ...fields, behavior: behaviorDraft };
+  const next = { ...C, ...fields, login, behavior: behaviorDraft };
   for (let k of ['on', 'scroll', 'npc', 'chat', 'lore']) next[k] = val(k);
   for (let k of ['world', 'focus', 'limit', 'photoLimit', 'minutes'])
     next[k] = num(k);
@@ -1888,14 +1948,16 @@ function interval(i) {
   const pace = C.behavior[A[i].key]?.pace;
   return (hours[pace] || hours[A[i].pace] || hours.normal) * 3600000;
 }
-// Public posts share one interval with replies, quotes and lightweight actions.
+// Regular activity keeps its existing cooldown. Login posts have their own clock.
 // Historical batches use the timeline clock, never the live timer.
 function ready(i, stamp, older = false) {
   if (A[i].type === 'npc') return true;
   const wait = interval(i);
   if (!older && Date.now() - (A[i].lastAction || 0) < wait) return false;
   if (older && Math.abs(stamp - (A[i].lastPass || 0)) < wait) return false;
-  return !P.some((p) => p.u === i && Math.abs(stamp - p.stamp) < wait);
+  return !P.some(
+    (p) => p.u === i && !p.loginActivity && Math.abs(stamp - p.stamp) < wait,
+  );
 }
 function recordChoice(i, row, older = false, stamp = Date.now()) {
   if (A[i].type === 'npc') return;
@@ -1963,7 +2025,9 @@ function freshNPC(row) {
 }
 async function loadBatch(older = false, auto = false) {
   if (auto && (!C.on || stopAuto)) return;
-  const allowed = eligible(),
+  const allowed = eligible().filter(
+      (i) => !(auto && i === me && loginEnabled()),
+    ),
     known = allowed.filter((i) => A[i].type !== 'npc'),
     npcs = allowed.filter((i) => A[i].type === 'npc').slice(-12);
   if (!C.npc && !known.length) {
@@ -2023,7 +2087,12 @@ async function loadBatch(older = false, auto = false) {
       )
         continue;
       const stamp = stamps[j];
-      if (i >= 0 && (!eligible().includes(i) || !ready(i, stamp, older)))
+      if (
+        i >= 0 &&
+        ((auto && i === me && loginEnabled()) ||
+          !eligible().includes(i) ||
+          !ready(i, stamp, older))
+      )
         continue;
       if (row?.skip === true) {
         if (i >= 0) recordChoice(i, row, older, stamp);
@@ -2075,9 +2144,118 @@ function refreshKeepingPosition() {
   const next = node && $(node.id);
   if (y > 50 && next) scrollBy(0, next.getBoundingClientRect().top - pos);
 }
+// The extra schedule is local to this chat. The current account supplies
+// the voice, while its general activity cooldown is left untouched.
+let loginEpoch = 0;
+function loginEnabled(i = me) {
+  return (
+    C.on &&
+    C.login.enabled &&
+    (C.login.post || C.login.quote) &&
+    active(i) &&
+    A[i].type !== 'npc' &&
+    C.behavior[A[i].key]?.pace !== 'off'
+  );
+}
+function resetLoginClock(reset = false) {
+  loginEpoch++;
+  if (!host.inline && loginEnabled() && (reset || !A[me].loginAt)) {
+    A[me].loginAt = Date.now();
+    schedule();
+  }
+}
+function loginDelay() {
+  return Math.max(1, Math.min(1440, Number(C.login.minutes) || 10)) * 60000;
+}
+function loginTarget(i) {
+  const quoted = new Set(
+    P.filter((p) => p.u === i && !p.deleted && p.k === 2).map((p) => p.ref),
+  );
+  return pick(
+    P.filter((p) => p.u !== i && viewable(p, i) && !quoted.has(p.id)).slice(
+      0,
+      25,
+    ),
+  );
+}
+function loginReady() {
+  return loginEnabled() && Date.now() - (A[me].loginAt || 0) >= loginDelay();
+}
+async function loginActivity() {
+  if (
+    busy ||
+    stopAuto ||
+    !loginReady() ||
+    document.hidden ||
+    !host.valid() ||
+    isLooking() ||
+    document.querySelector('dialog[open]')
+  )
+    return;
+  const i = me,
+    epoch = loginEpoch,
+    author = A[i];
+  const target = C.login.quote ? loginTarget(i) : null;
+  const quote = !!target && (!C.login.post || author.lastLoginKind === 0);
+  if (!quote && !C.login.post) return;
+  const kind = quote ? 2 : 0;
+  const stillCurrent = () =>
+    host.valid() &&
+    i === me &&
+    loginEpoch === epoch &&
+    loginEnabled() &&
+    !document.hidden &&
+    (!quote || viewable(target, i));
+  author.loginAt = Date.now();
+  await job(async () => {
+    if (!(await save()) || !stillCurrent()) return;
+    const profile = await who(i);
+    if (!stillCurrent()) return;
+    const result = await request(
+      pacingRules +
+        (quote
+          ? 'Write one short quote post in response to the supplied public post. Do not repeat the original.'
+          : 'Write one original, short public post in the voice of this account.') +
+        ' Return {"skip":false,"text":"..."} as JSON.',
+      {
+        author: profile,
+        targetAuthor: quote ? A[target.u].name : undefined,
+        target: quote ? target.t : undefined,
+      },
+      520,
+    );
+    if (!stillCurrent() || result?.skip === true) return;
+    const text = str(result?.text);
+    if (!text) throw Error('로그인 계정의 글이 비어 있어.');
+    if (
+      P.some(
+        (p) =>
+          p.u === i &&
+          !p.deleted &&
+          (p.t === text || (quote && p.k === 2 && p.ref === target.id)),
+      )
+    )
+      return;
+    const post = add(i, text, kind, quote ? target.id : -1, [], true);
+    post.loginActivity = true;
+    author.lastLoginKind = kind;
+    if (mode === 'home' && scrollY > 60) {
+      visible++;
+      newOnTop++;
+    }
+    if (!(await save())) return;
+    refreshKeepingPosition();
+    tell(author.name + ' · ' + labels[kind] + ' 자동 작성');
+  }, true);
+}
+
 async function automatic(one = false) {
   if (busy || !C.what.length) return;
-  let pool = eligible().filter((i) => ready(i, Date.now()));
+  const separate = !one && loginEnabled();
+  const regular = (i, k) => !(separate && i === me && (k === 0 || k === 2));
+  let pool = eligible().filter(
+    (i) => ready(i, Date.now()) && C.what.some((k) => regular(i, k)),
+  );
   if (!pool.length || (!P.length && has(C.what, 0))) {
     if ((C.npc || pool.length) && has(C.what, 0)) return loadBatch(false, !one);
     if (one)
@@ -2100,7 +2278,9 @@ async function automatic(one = false) {
     targets = P.filter((p) => p.u !== i && viewable(p, i)).slice(0, 25),
     p = pick(targets);
   let options = C.what.filter(
-    (k) => !k || (k >= 5 && others.length) || (k > 0 && k < 5 && p),
+    (k) =>
+      regular(i, k) &&
+      (!k || (k >= 5 && others.length) || (k > 0 && k < 5 && p)),
   );
   if (!options.length) {
     if (one) tell('선택한 활동에 맞는 대상이 없어.');
@@ -2157,7 +2337,8 @@ async function automatic(one = false) {
       (document.hidden || !C.on || !eligible().includes(i) || !has(C.what, k))
     )
       return;
-    if (!eligible().includes(i) || !ready(i, Date.now())) return;
+    if (!regular(i, k) || !eligible().includes(i) || !ready(i, Date.now()))
+      return;
     if (r.skip === true) {
       recordChoice(i, r);
       save();
@@ -2324,6 +2505,10 @@ async function start() {
     )
       return;
     watchPhotos();
+    if (!busy && !stopAuto && loginReady()) {
+      loginActivity();
+      if (busy) return;
+    }
     if (C.on && !busy && !stopAuto && Date.now() - autoAt > C.minutes * 60000) {
       autoAt = Date.now();
       if (C.npc && has(C.what, 0) && ++autoCount % 4 === 0)
