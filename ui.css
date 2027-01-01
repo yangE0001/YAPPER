@@ -1842,3 +1842,32 @@ main[data-page='dm'] ~ #toast {
   bottom: calc(132px + env(safe-area-inset-bottom));
   pointer-events: none;
 }
+
+/* Image settings */
+#autoForm #vertexPanel select,
+#autoForm #legacyModel {
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+}
+#autoForm #vertexPanel .row select {
+  width: 54%;
+}
+#autoForm #vertexPanel .modelChoice {
+  display: block;
+  font-size: 14px;
+  margin-top: 10px;
+}
+#autoForm #vertexPanel #photoTest {
+  margin: 6px 0;
+  min-height: 42px;
+  width: 100%;
+  font-size: 14px;
+}
+#autoForm #photoStatus:not(:empty) {
+  background: var(--soft);
+  border-left: 3px solid var(--blue);
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}

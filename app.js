@@ -936,7 +936,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.8 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.9 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -1415,6 +1415,91 @@ function editBehavior() {
   if (pace === 'card' && !note) delete behaviorDraft[key];
   else behaviorDraft[key] = { pace, note };
 }
+function imageOptions(saved) {
+  const options = [...host.imageModels];
+  if (saved && !options.some(([id]) => id === saved))
+    options.push([saved, '기존 설정 · ' + saved]);
+  options.push(['manual', '기타 Imagen 모델 직접 입력']);
+  return options
+    .map(
+      ([id, label]) =>
+        '<option value="' +
+        x(id) +
+        '" ' +
+        (saved === id ? 'selected' : '') +
+        '>' +
+        x(label) +
+        '</option>',
+    )
+    .join('');
+}
+function selectedModel() {
+  return $('model').value === 'manual'
+    ? $('legacyModel').value.trim()
+    : $('model').value;
+}
+function showVertex() {
+  const model = selectedModel();
+  const { auth, region, saved } = host.vertexInfo(model);
+  $('legacyModel').hidden = $('model').value !== 'manual';
+  $('vertexAuth').textContent =
+    auth +
+    (saved === true ? ' 저장됨' : saved === false ? ' 미등록' : '') +
+    ' · 사진 리전 ' +
+    region;
+  $('modelHint').textContent = host.imageModels.some(([id]) => model === id)
+    ? '사진만 global로 요청해. 채팅 모델과 리전은 유지돼.'
+    : '일부 Imagen 모델은 지원이 끝났어. Gemini 3.1 Flash Image를 추천해.';
+  $('photoStatus').textContent = '';
+  $('photoTest').disabled = !host.validImageModel(model);
+}
+async function testPhoto() {
+  const button = $('photoTest'),
+    status = $('photoStatus'),
+    model = selectedModel();
+  if (photoBusy) {
+    status.textContent = '이전 이미지 요청이 끝나면 다시 시도해 줘.';
+    return;
+  }
+  if (!host.valid() || !host.validImageModel(model)) return;
+  if (host.vertexInfo(model).saved === false) {
+    status.textContent =
+      '실리태번 API 연결에서 Vertex 인증 정보를 먼저 저장해 줘.';
+    return;
+  }
+  if (usage().photo >= Math.min(C.photoLimit, Number($('photoLimit').value))) {
+    status.textContent =
+      '오늘 이미지 한도에 도달했어. 한도를 바꿨다면 먼저 저장해 줘.';
+    return;
+  }
+  if (
+    !confirm(
+      model +
+        ' · 사진 한 장을 요청할까? 요금이 발생할 수 있고 실패해도 오늘 이미지 한도에서 1회 차감돼.',
+    )
+  )
+    return;
+  photoBusy = true;
+  const controls = [button, $('model'), $('legacyModel')];
+  controls.forEach((el) => (el.disabled = true));
+  status.textContent = 'Vertex로 테스트 사진을 요청하고 있어…';
+  try {
+    await host.photo(
+      'A blue ceramic mug on a plain wooden table in daylight.',
+      model,
+      () => charge('photo'),
+    );
+    status.textContent =
+      '연결 성공 · 테스트 사진을 받았어. 선택한 모델을 쓰려면 설정을 저장해 줘.';
+  } catch (e) {
+    status.textContent = e.message;
+  } finally {
+    controls.forEach((el) => (el.disabled = false));
+    photoBusy = false;
+    if (host.valid() && $('used')) updateUsage();
+  }
+}
+
 function settings(values = C) {
   behaviorDraft = { ...values.behavior };
   dirty = false;
@@ -1436,7 +1521,7 @@ function settings(values = C) {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.8</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.9</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
  <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>
@@ -1497,13 +1582,20 @@ function settings(values = C) {
    )
    .join('')}
  <label class=row>출력 언어<select id=lang><option>한국어</option><option>English</option></select></label></details>
- <details><summary>이미지 · Vertex AI</summary>
+ <details id=vertexPanel><summary>이미지 · Vertex AI</summary>
+ <div id=vertexAuth class=muted></div>
  <label class=row>이미지 생성<select id=image><option value=off>끔</option><option value=click>클릭할 때</option><option value=auto>화면에 보일 때</option></select></label>
- <input id=model type=text aria-label="Imagen 모델 ID" placeholder="Vertex Imagen 모델 ID" value="${x(values.model)}">
+ <label class=modelChoice>이미지 모델<select id=model onchange="showVertex()">${imageOptions(values.model)}</select></label>
+ <input hidden id=legacyModel type=text aria-label="Imagen 모델 ID" placeholder="Imagen 모델 ID" oninput="showVertex()" value="${x(values.model?.startsWith('imagen-') ? values.model : '')}">
+ <div class=muted id=modelHint></div>
  <label class=row>하루 이미지 한도<input type=number min=0 max=100 id=photoLimit value="${values.photoLimit}"></label>
- <div class=muted>실리태번 Vertex 인증과 Imagen 모델이 필요해. 직접 첨부한 사진은 전송하지 않아.</div></details>
+ <button id=photoTest type=button class="pill blue" onclick="testPhoto()">이미지 연결 테스트 · 1장</button>
+ <div id=photoStatus role=status></div>
+ <div class=muted>테스트는 고정된 설명으로 사진 한 장을 요청해. 요금이 발생할 수 있고 실패해도 한도 1회를 써. 생성된 테스트 사진은 저장하지 않아.</div>
+ <div class=muted>사진 생성에는 글의 사진 설명만 보내. 직접 첨부한 사진은 전송하지 않아.</div></details>
  ${host.defaultMode ? '<p class=muted>자동 활동 계정은 각 채팅에서 선택해.</p>' : '<details><summary>저장 공간</summary><div class=muted>이 브라우저에 채팅별로 저장돼. 사이트 데이터를 지우면 함께 사라져.</div>' + btn('exportData()', '게시글 텍스트 내보내기', 'blue') + '</details>'}
  </div>`;
+  showVertex();
   for (const k of ['lang', 'image', 'match', 'bookMode'])
     $(k).value = values[k];
   $('autoForm').oninput = () => {
@@ -1521,7 +1613,7 @@ async function applySettings() {
   if (!host.valid()) return tell('채팅이 바뀌었어. 설정을 다시 열어 줘.');
   if (saving || !$('reloadSettings').hidden) return;
   const all = host.defaultMode || $('scope').value === 'all';
-  if (busy) return tell('현재 생성이 끝나면 저장해 줘.');
+  if (busy || photoBusy) return tell('현재 생성이 끝나면 저장해 줘.');
   let fields;
   try {
     fields = readContextForm();
@@ -1541,11 +1633,8 @@ async function applySettings() {
   const val = (k) => $(k).checked,
     num = (k) =>
       Math.min(+$(k).max, Math.max(+$(k).min, Math.floor(+$(k).value)));
-  if (
-    $('image').value !== 'off' &&
-    !/^imagen-[a-zA-Z0-9._-]+$/.test($('model').value.trim())
-  )
-    return tell('실리태번에서 쓸 수 있는 Vertex Imagen 모델 ID를 입력해 줘.');
+  if ($('image').value !== 'off' && !host.validImageModel(selectedModel()))
+    return tell('이미지 모델을 선택하거나 Imagen 모델 ID를 확인해 줘.');
   if (
     val('on') &&
     !val('npc') &&
@@ -1566,7 +1655,7 @@ async function applySettings() {
     next[k] = num(k);
   next.who = people().filter((i) => A[i].type !== 'npc' && val('who' + i));
   next.what = [0, 1, 2, 3, 4, 5, 6].filter((i) => val('what' + i));
-  next.model = $('model').value.trim();
+  next.model = selectedModel();
   next.lang = $('lang').value;
   next.image = $('image').value;
   saving = true;
@@ -2111,19 +2200,22 @@ async function photoAI(id, auto = false) {
     tell('사진 생성 중…');
   }
   try {
-    charge('photo');
-    const base = await host.photo(p.prompt, C.model);
-    const blob = await (
-      await fetch(
-        'data:image/png;base64,' +
-          base.replace(/^data:image\/[^;]+;base64,/, ''),
-      )
-    ).blob();
-    if (!host.valid() || !viewable(p)) return;
-    let k = await attach(blob);
-    p.imgs.forEach(removePhoto);
+    const owner = me;
+    const blob = await host.photo(p.prompt, C.model, () => charge('photo'));
+    if (!host.valid() || owner !== me || !viewable(p)) return;
+    const k = await attach(blob);
+    if (!host.valid() || owner !== me || !viewable(p)) {
+      removePhoto(k);
+      return;
+    }
+    const previous = p.imgs;
     p.imgs = [k];
-    save();
+    if (!(await save())) {
+      p.imgs = previous;
+      removePhoto(k);
+      throw Error('사진을 저장하지 못했어. 기기 여유 공간을 확인해 줘.');
+    }
+    previous.forEach(removePhoto);
     refreshKeepingPosition();
   } catch (e) {
     photoPaused = true;

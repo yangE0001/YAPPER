@@ -1,11 +1,19 @@
+import {
+  imageModels,
+  validImageModel,
+  vertexInfo,
+  requestPhoto,
+} from './vertex.js?v=0.1.0-beta.9';
 // SillyTavern extension entry. All UI lives in a separate, same-origin document.
 const ctx = () => window.SillyTavern.getContext();
 const url = new URL('./feed.html', import.meta.url);
-url.searchParams.set('v', '0.1.0-beta.8');
+url.searchParams.set('v', '0.1.0-beta.9');
 let frame,
   openPending = false;
 const stModule = (name) => import('/scripts/' + name + '.js').catch(() => ({}));
-const modules = Promise.all(['personas', 'world-info', 'user'].map(stModule));
+const modules = Promise.all(
+  ['personas', 'world-info', 'user', 'secrets'].map(stModule),
+);
 const current = (c) => c.chatId ?? c.getCurrentChatId?.();
 function chat(c) {
   return JSON.stringify([
@@ -16,10 +24,12 @@ function chat(c) {
 }
 let panel;
 function unmountPanel() {
+  panel?.yapper?.cancelPhoto();
   panel?.remove();
   panel = null;
 }
 function close() {
+  frame?.yapper?.cancelPhoto();
   frame?.remove();
   frame = null;
   if (document.getElementById('yapper-settings')?.open) open(true);
@@ -55,7 +65,7 @@ async function open(inline = false) {
   if (frame || openPending || (inline && panel)) return;
   openPending = true;
   try {
-    const [persona, wi, user] = await modules,
+    const [persona, wi, user, secrets] = await modules,
       c = ctx();
     if (!inline && !current(c))
       return notice('먼저 캐릭터나 그룹 채팅을 열어 줘.');
@@ -128,6 +138,8 @@ async function open(inline = false) {
         ),
       ];
     };
+    let photoController;
+    const sd = c.extensionSettings?.sd;
     f.yapper = {
       inline,
       defaultMode: !current(c),
@@ -148,10 +160,14 @@ async function open(inline = false) {
       close,
       valid,
       books: bookNames,
+      imageModels,
+      validImageModel,
       model:
-        c.extensionSettings?.sd?.google_api === 'vertexai'
-          ? c.extensionSettings.sd.model
-          : '',
+        sd?.google_api === 'vertexai' && validImageModel(sd.model)
+          ? sd.model
+          : imageModels[0][0],
+      vertexInfo: (model) => vertexInfo(ctx(), secrets, model),
+      cancelPhoto: () => photoController?.abort(),
       // ST can keep non-current characters as name-only records.
       // Fetch only the cards actually writing in this request.
       async character(key) {
@@ -283,34 +299,26 @@ async function open(inline = false) {
         check();
         return result;
       },
-      async photo(prompt, model) {
+      async photo(prompt, model, onSend) {
         check();
-        const now = ctx(),
-          s = now.chatCompletionSettings || {};
-        const result = await fetch('/api/google/generate-image', {
-          method: 'POST',
-          headers: now.getRequestHeaders(),
-          body: JSON.stringify({
-            api: 'vertexai',
+        if (photoController) throw Error('이미지 생성이 진행 중이야.');
+        const controller = (photoController = new AbortController());
+        const timeout = setTimeout(() => controller.abort(), 120000);
+        try {
+          const blob = await requestPhoto(
+            ctx(),
+            secrets,
             prompt,
             model,
-            aspect_ratio: '1:1',
-            vertexai_auth_mode: s.vertexai_auth_mode,
-            vertexai_region: s.vertexai_region,
-            vertexai_express_project_id: s.vertexai_express_project_id,
-          }),
-        });
-        check();
-        if (!result.ok)
-          throw Error(
-            'Vertex 이미지 요청 실패 (' +
-              result.status +
-              '). 인증·모델·리전을 확인해 줘.',
+            onSend,
+            controller.signal,
           );
-        const data = await result.json();
-        if (typeof data.image !== 'string' || !data.image)
-          throw Error('이미지를 받지 못했어.');
-        return data.image;
+          check();
+          return blob;
+        } finally {
+          clearTimeout(timeout);
+          photoController = null;
+        }
       },
     };
     if (inline) {
