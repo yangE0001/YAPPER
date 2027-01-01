@@ -213,104 +213,145 @@ function alertRow(n) {
 }
 
 // Discovery stays local. Suggestions are previews until the visitor opens one.
-const directory = [
+const storySeeds = [
   [
-    '유월의 숲',
-    'yu_forest',
+    '산책길',
+    'trail',
     '산길에서 주워 온 계절을 기록해요.',
     '올해 첫 새잎을 찾은 날. 어제랑 똑같은 길인데도 걷다가 한참 서 있었다. #산책',
   ],
   [
-    'Yuna',
-    'yuna__day',
+    '빵 굽는 아침',
+    'toast',
     '따뜻한 빵이랑 느린 아침',
     '빵이 식기 전에 버터를 올리는 일에는 누구보다 진심이다. #아침밥',
   ],
   [
-    '유자 소다',
-    'yuzu_days',
+    '고양이 관찰일지',
+    'paw',
     '시큼한 얘기를 가끔 합니다.',
     '나만 고양이가 두 마리면 두 배로 귀여울 줄 알았나. 네 배임. #고양이',
   ],
   [
-    '윤슬',
-    'blue_yun',
+    '바다 조각',
+    'tide',
     '파도랑 햇빛이 만나는 곳',
     '오늘 바다 색을 몇 번이나 설명해 보려고 했는데 그냥 같이 보러 가는 게 빠르겠다. #오늘의바다',
   ],
   [
-    '유리의 책갈피',
-    'yuri_reads',
+    '책갈피',
+    'leaf',
     '읽은 책보다 읽을 책이 더 많음',
     '이번에는 진짜 한 장만 더 보고 자야지. 라고 한 지 세 시간. #밤독서',
   ],
   [
-    'Yul',
-    'dear_yul',
+    '낙서장',
+    'ink',
     '작은 그림을 그립니다.',
     '친구 얼굴 그려줬는데 친구보다 뒤에 있는 나무가 더 닮았대',
   ],
   [
-    '유랑하는 사람',
-    'yurang_log',
+    '골목 여행',
+    'lane',
     '내일은 또 다른 골목',
     '길 잃고 우연히 들어간 식당이 제일 맛있으면 그다음엔 어떻게 찾아가야 하냐고',
   ],
   [
     '새벽 우체국',
-    'letter_dawn',
+    'dawn',
     '답장 느림. 편지는 길게.',
     '일찍 자겠다는 다짐은 이상하게 꼭 새벽에만 하게 돼. #잠이안와',
   ],
   [
     '마루의 식탁',
-    'maru_table',
+    'table',
     '제철 재료와 한 끼',
     '남은 빵에 잘 익은 토마토 얹고 소금 한 꼬집. #오늘의한끼',
   ],
   [
     '하루 한 줄',
-    'paper_sky',
+    'paper',
     '생각이 흩어지기 전에 씁니다.',
     '창문 열고 비 냄새 맡고 있다가 이불 널어 둔 거 생각남. #비오는날',
   ],
   [
     '파도 소식',
-    'wave_daily',
+    'wave',
     '동네 곳곳의 작은 뉴스',
     '[소식] 오늘 밤 구름이 걷히면 동쪽 하늘에서 별똥별을 볼 수 있을 전망입니다. #별똥별',
   ],
   [
     '휘슬',
-    'whistle_club',
+    'whistle',
     '경기장에서 전하는 스포츠 소식',
     '결승전 마지막 한 발로 순위가 뒤집혔다. 관중석이 아직도 술렁인다. #결승전',
   ],
   [
     '동네 소식지',
-    'town_report',
+    'town',
     '시장과 거리에서 들려오는 소식',
     '[뉴스] 이번 주말 시장 입구에서 장터가 열립니다. 해가 지면 등불을 밝힐 예정입니다. #주말장터',
   ],
   [
     '달리기 모임',
-    'run_together',
+    'run',
     '기록보다 완주',
     '긴 오르막에선 보폭을 줄이면 한결 낫습니다. 오늘도 마지막 주자까지 같이 뛰었어요. #아침달리기',
   ],
   [
     '낮잠 연구소',
-    'nap_club',
+    'nap',
     '가장 편한 자리를 찾아서',
     '잠깐 눈 감았다 떴는데 왜 저녁이지. #낮잠',
   ],
   [
     '노을 수집가',
-    'sunset_74',
+    'sunset',
     '붉은 하늘을 좋아합니다.',
     '오늘 서쪽 하늘 본 사람? 한참 불을 켜 놓은 것 같았어. #저녁노을',
   ],
 ];
+
+// No platform lookup or user identifiers. Only fictional pen names and
+// handles for the theme previews are stored, separately for each chat.
+let directory = [];
+function initDirectory() {
+  const ids = (S.directoryAliases ??= []);
+  const stems = shuffle([
+    'mint',
+    'fog',
+    'cider',
+    'dot',
+    'moss',
+    'sea',
+    'cloud',
+    'fox',
+    'ash',
+    'mocha',
+    'salt',
+    'moon',
+    'snow',
+    'lime',
+    'alto',
+    'star',
+  ]);
+  const penNames = shuffle([...aliases]);
+  directory = storySeeds.map(([topic, root, bio, post], idx) => {
+    if (!ids[idx]) {
+      const name =
+        idx >= 10 && idx <= 13 ? topic : penNames[idx] + '의 ' + topic;
+      let handle = stems[idx] + '_' + root;
+      for (
+        let n = 1;
+        handleId(handle) >= 0 || ids.some((d) => d?.handle === handle);
+        n++
+      )
+        handle = stems[idx] + '_' + root + n;
+      ids[idx] = { name, handle };
+    }
+    return [ids[idx].name, ids[idx].handle, bio, post];
+  });
+}
 const canon = (t) =>
   String(t || '')
     .normalize('NFKC')
@@ -329,7 +370,7 @@ function portrait(index, size) {
   const [sky, base, sun] =
     colorSets[(index + Math.floor(index / 6)) % colorSets.length];
   const scene =
-    index > 16
+    index > 16 && index % 5 === 0
       ? '<path fill="' +
         base +
         '" d="M0 46Q12 27 30 40T64 31V64H0Z"/><path fill="' +
@@ -546,7 +587,7 @@ function searchPool(h) {
         aside: pick(aside),
         suffix:
           pick(['_', '__', '']) +
-          directory[index][1].split('_')[0] +
+          storySeeds[index][1] +
           (j % 2 ? '' : Math.floor(Math.random() * 99)),
       })),
     );
@@ -587,7 +628,7 @@ function previewRows(term, count) {
     else addPreview(index, handle);
   }
   for (const [i, [name, handle]] of directory.entries()) {
-    if (!h || handle.includes(h) || canon(name).includes(h))
+    if (!couldCreate && (!h || handle.includes(h) || canon(name).includes(h)))
       addPreview(i, handle);
   }
   if (couldCreate) {
