@@ -827,3 +827,14 @@ button[disabled] {
 #autoForm [hidden] {
   display: none;
 }
+#autoForm #voiceNote {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 9px;
+  font-size: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  resize: vertical;
+}

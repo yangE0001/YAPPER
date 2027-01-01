@@ -1,7 +1,7 @@
 // SillyTavern extension entry. All UI lives in a separate, same-origin document.
 const ctx = () => window.SillyTavern.getContext();
 const url = new URL('./feed.html', import.meta.url);
-url.searchParams.set('v', '0.1.0-beta.3');
+url.searchParams.set('v', '0.1.0-beta.4');
 let frame,
   openPending = false;
 const stModule = (name) => import('/scripts/' + name + '.js').catch(() => ({}));
@@ -92,17 +92,7 @@ async function open(inline = false) {
     const cast = [];
     for (const [i, ch] of c.characters.entries()) {
       if (!ch?.name) continue;
-      profile(
-        'avatar',
-        ch.avatar,
-        ch.name,
-        [
-          ch.personality || ch.data?.personality,
-          ch.description || ch.data?.description,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-      );
+      profile('avatar', ch.avatar, ch.name, '');
       if (i == c.characterId || group?.members?.includes(ch.avatar))
         cast.push(profiles.at(-1).key);
     }
@@ -162,6 +152,31 @@ async function open(inline = false) {
         c.extensionSettings?.sd?.google_api === 'vertexai'
           ? c.extensionSettings.sd.model
           : '',
+      // ST can keep non-current characters as name-only records.
+      // Fetch only the cards actually writing in this request.
+      async character(key) {
+        check();
+        const findId = () =>
+          ctx().characters.findIndex(
+            (ch) => ch && 'avatar_' + (ch.avatar || ch.name) === key,
+          );
+        const id = findId();
+        if (id < 0) throw Error('작성자 카드가 바뀌었어. 야퍼를 다시 열어 줘.');
+        if (ctx().characters[id].shallow) {
+          await ctx().unshallowCharacter?.(id);
+          check();
+        }
+        const ch = ctx().characters[findId()];
+        if (!ch || ch.shallow)
+          throw Error(
+            '작성자 카드를 읽지 못했어. 실리태번에서 카드를 확인해 줘.',
+          );
+        return {
+          personality: ch.personality || ch.data?.personality,
+          description: ch.description || ch.data?.description,
+          examples: ch.mes_example || ch.data?.mes_example,
+        };
+      },
       async context(useChat, useBooks, query, config = {}) {
         check();
         const now = ctx();
