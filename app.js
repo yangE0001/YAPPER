@@ -212,6 +212,7 @@ const can = (a, b) =>
 const viewable = (p, u = me) => p && !p.deleted && can(u, p.u);
 function notify(to, by, text, id = -1) {
   if (to === by || !can(to, by)) return;
+  if (id >= 0 && !viewable(find(id), to)) return;
   A[to].notes.unshift({ by, text, id, time: Date.now(), read: false });
   A[to].notes.length = Math.min(150, A[to].notes.length);
 }
@@ -242,26 +243,45 @@ function add(
     shares: [],
   };
   P.unshift(p);
-  if (!historical && k !== 1) {
-    A.forEach((acct, i) => {
-      if (acct.bells?.includes(u) && acct.following.includes(u))
-        notify(i, u, '새 게시물을 올렸어', p.id);
-    });
+  if (!historical) {
+    const recipients = new Map();
+    if (k !== 1)
+      A.forEach((acct, i) => {
+        if (acct.bells?.includes(u) && acct.following.includes(u))
+          recipients.set(i, '새 게시물을 올렸어');
+      });
+    for (const match of t.matchAll(
+      /(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_]+)/gu,
+    )) {
+      const i = handleId(match[1]);
+      if (i >= 0) recipients.set(i, '나를 멘션했어');
+    }
+    const source = k && find(ref);
+    if (source)
+      recipients.set(source.u, k === 1 ? '답글을 남겼어' : '글을 인용했어');
+    for (const [to, text] of recipients) notify(to, u, text, p.id);
   }
-  if (k && find(ref))
-    notify(find(ref).u, u, k === 1 ? '답글을 남겼어' : '글을 인용했어', p.id);
   return p;
 }
 function reaction(id, key, u = me, auto = false) {
   let p = find(id);
   if (!viewable(p, u) || (auto && has(p[key], u))) return;
   flip(p[key], u);
+  if (key === 'shares') {
+    p.resharedAt ??= {};
+    if (p.shares.includes(u)) p.resharedAt[u] = Date.now();
+    else delete p.resharedAt[u];
+  }
   if (has(p[key], u) && key !== 'saved')
     notify(p.u, u, key === 'likes' ? '마음을 눌렀어' : '재게시했어', id);
   save();
   if (!auto) {
     dismissAll();
-    draw();
+    refreshKeepingPosition();
+    if (key === 'saved')
+      tell(has(p.saved, u) ? '북마크에 추가했어.' : '북마크에서 삭제했어.');
+    if (key === 'shares')
+      tell(has(p.shares, u) ? '재게시했어.' : '재게시를 취소했어.');
     if (key === 'likes' && has(p.likes, u))
       document.querySelector('#p' + id + ' .heartbtn')?.classList.add('heart');
   }
@@ -293,8 +313,15 @@ function sendDM(u, to, text, auto = false) {
   save();
 }
 function postDM() {
-  sendDM(me, arg, $('dmtext').value);
+  const field = $('dmtext');
+  if (!field?.value.trim() || !can(me, arg)) return;
+  const text = field.value;
+  field.value = '';
+  keepDM(field);
+  sendDM(me, arg, text);
   draw();
+  $('dmLog').scrollTop = $('dmLog').scrollHeight;
+  $('dmtext').focus({ preventScroll: true });
 }
 function erase(id) {
   const p = find(id);
@@ -340,7 +367,9 @@ function photos(keys, edit = false) {
               '" alt="사진 ' +
               (i + 1) +
               '" ' +
-              (edit ? '' : 'onclick="showPhoto(this)"') +
+              (edit
+                ? ''
+                : 'onclick="event.stopPropagation();showPhoto(this)"') +
               '>' +
               (edit ? btn('dropImg(' + i + ')', '×', '', '사진 삭제') : '') +
               '</div>',
@@ -424,32 +453,37 @@ function target(p, click = true) {
   );
 }
 function card(p) {
+  const focus = mode === 'thread' && p.id === arg;
+  const parent = mode === 'thread' && threadParents.has(p.id);
   const u = p.u,
     id = p.id,
     ref = find(p.ref),
     linked = P.filter((j) => j.ref === id && viewable(j)),
     r = linked.filter((j) => j.k === 1).length,
     quotes = linked.length - r;
-  const meta =
-    '<div class=meta><b role="button" tabindex="0" onclick="go(\'profile\',' +
-    u +
-    ')" onkeydown="if(event.key===\'Enter\')this.click()">' +
-    x(A[u].name) +
-    directoryBadge(A[u].portrait) +
-    '</b><small>@' +
-    x(A[u].handle) +
-    '</small><small>· ' +
-    time(p.stamp) +
-    (p.auto && A[u].type !== 'npc' ? ' · 자동' : '') +
-    '</small></div>';
+  const meta = btn(
+    "go('profile'," + u + ')',
+    '<b>' +
+      x(A[u].name) +
+      directoryBadge(A[u].portrait) +
+      '</b><small>@' +
+      x(A[u].handle) +
+      '</small>' +
+      (focus
+        ? ''
+        : '<small>· ' +
+          time(p.stamp) +
+          (p.auto && A[u].type !== 'npc' ? ' · 자동' : '') +
+          '</small>'),
+    'meta',
+  );
   const text = x(p.t).replace(
     /([#@][\p{L}\p{N}_]+)/gu,
     '<a onclick="event.stopPropagation();openTag(this.textContent)">$1</a>',
   );
   return (
-    '<article id="p' +
-    id +
-    '" class=post>' +
+    repostLabel(p) +
+    `<article id="p${id}" class="post${focus ? ' focusPost' : ''}${parent ? ' parentPost' : ''}" onclick="openPost(event,${id})">` +
     profileBtn(u, 43) +
     '<div class=content>' +
     meta +
@@ -460,9 +494,7 @@ function card(p) {
           'blue small',
         )
       : '') +
-    "<div class=text onclick=\"go('thread'," +
-    id +
-    ')">' +
+    '<div class=text>' +
     text +
     '</div>' +
     photos(p.imgs) +
@@ -476,6 +508,7 @@ function card(p) {
         '</div>'
       : '') +
     (p.k === 2 ? target(ref) : '') +
+    (focus ? postDetails(p, quotes) : '') +
     '<footer>' +
     btn('edit(1,' + id + ')', ic(5) + (r || ''), '', '답글') +
     btn(
@@ -497,7 +530,14 @@ function card(p) {
       '북마크',
     ) +
     btn('more(' + id + ')', ic(20), '', '더보기') +
-    '</footer></div></article>'
+    '</footer></div></article>' +
+    (focus
+      ? btn(
+          'edit(1,' + id + ')',
+          av(me, 32) + '<span>답글 게시하기</span>' + ic(5),
+          'replyPrompt',
+        )
+      : '')
   );
 }
 const empty = (t) => '<div class=empty>' + t + '</div>';
@@ -513,6 +553,32 @@ function tab(i) {
   draw();
   scrollTo(0, 0);
 }
+let threadParents = new Set();
+function visitTab(m) {
+  if (m === mode && !isLooking()) {
+    if (m === 'search') {
+      $('term').focus();
+      return;
+    }
+    scrollTo(0, 0);
+    if (m === 'home') {
+      newOnTop = 0;
+      draw();
+    }
+    return;
+  }
+  if (m === 'home') {
+    const prior = backstack.findLast((state) => state[0] === 'home');
+    if (prior) {
+      backstack.length = backstack.lastIndexOf(prior) + 1;
+      leaveSearch();
+      dismissAll();
+      back();
+      return;
+    }
+  }
+  go(m);
+}
 function go(m, v = 0, s = 0) {
   dismissAll();
   const pendingSearch =
@@ -521,6 +587,12 @@ function go(m, v = 0, s = 0) {
       : null;
   const priorY = isLooking() ? searchY : scrollY;
   leaveSearch();
+  if (m === mode && v === arg && s === sub) {
+    draw();
+    if (m === 'thread') $('p' + arg)?.scrollIntoView({ block: 'center' });
+    else scrollTo(0, 0);
+    return;
+  }
   backstack.push([mode, arg, sub, q, visible, priorY, pendingSearch]);
   if (backstack.length > 50) backstack.shift();
   mode = m;
@@ -530,6 +602,10 @@ function go(m, v = 0, s = 0) {
   if (m === 'search') q = typeof v === 'string' ? v : '';
   draw();
   scrollTo(0, 0);
+  if (m === 'thread' && $('p' + arg)) {
+    const y = $('p' + arg).getBoundingClientRect().top;
+    if (y > innerHeight * 0.42) scrollTo(0, Math.max(0, y - 115));
+  }
 }
 function back() {
   if (isLooking()) return cancelSearch();
@@ -551,27 +627,62 @@ function exit() {
 }
 function draw() {
   if (isLooking()) return;
+  const dmField = $('dmtext'),
+    dmLog = $('dmLog');
+  const sameDM = mode === 'dm' && dmField?.dataset.key === dmKey();
+  const caret =
+    sameDM && document.activeElement === dmField
+      ? [dmField.selectionStart, dmField.selectionEnd]
+      : null;
+  const dmPos =
+    sameDM && dmLog.scrollHeight - dmLog.scrollTop - dmLog.clientHeight > 40
+      ? dmLog.scrollTop
+      : null;
+  document.querySelector('main').dataset.page = mode;
   document
     .querySelector('main')
     .classList.toggle('discover', mode === 'search');
-  let user = A[me],
-    isHome = mode === 'home',
-    dmUnread = S.dm.filter(
-      (d) => d.to === me && !d.read && can(me, d.u),
-    ).length;
-  if (mode === 'alerts') user.notes.forEach((n) => (n.read = true));
-  if (mode === 'dm')
-    S.dm
-      .filter((d) => d.to === me && d.u === arg)
-      .forEach((d) => (d.read = true));
-  if (['alerts', 'dm'].includes(mode)) save();
+  const user = A[me],
+    isHome = mode === 'home';
+  const alerts =
+    mode === 'alerts'
+      ? user.notes.filter(
+          (n) =>
+            can(me, n.by) &&
+            (!sub ||
+              (sub === 1
+                ? n.text.includes('새 게시물')
+                : sub === 2
+                  ? n.id < 0
+                  : /멘션|답글|인용/.test(n.text))),
+        )
+      : [];
+  const opened =
+    mode === 'dm'
+      ? S.dm.filter((d) => d.to === me && d.u === arg && can(me, arg))
+      : alerts;
+  if (opened.some((item) => !item.read)) {
+    opened.forEach((item) => (item.read = true));
+    save();
+  }
+  const dmUnread = S.dm.filter(
+    (d) => d.to === me && !d.read && can(me, d.u),
+  ).length;
   $('topbar').innerHTML =
     mode === 'search'
       ? searchBar()
       : (isHome
           ? btn('drawerOpen()', av(me, 34), '', '계정 메뉴')
           : btn('back()', ic(21), '', '뒤로')) +
-        btn("go('home')", logo(0), 'logo', '홈') +
+        (mode === 'thread'
+          ? '<b class=barTitle>게시물</b>'
+          : mode === 'dm'
+            ? btn(
+                "go('profile'," + arg + ')',
+                av(arg, 30) + '<b>' + x(A[arg].name) + '</b>',
+                'dmTitle',
+              )
+            : btn("visitTab('home')", logo(0), 'logo', '홈')) +
         '<div class=row>' +
         btn('settings()', ic(13, C.on), '', '설정') +
         btn('exit()', ic(17), '', '야퍼 닫기') +
@@ -580,16 +691,19 @@ function draw() {
     .map((m, i) => {
       let n = [0, 0, unread(me), dmUnread][i];
       return btn(
-        "go('" + m + "')",
+        "visitTab('" + m + "')",
         ic(i, m === mode && i === 0) + (n ? '<sup>' + n + '</sup>' : ''),
-        mode === m ? 'blue' : '',
+        mode === m || (mode === 'dm' && m === 'inbox') ? 'blue' : '',
         ['홈', '검색', '알림', '쪽지'][i],
       );
     })
     .join('');
-  $('write').innerHTML = ic(mode === 'search' ? 18 : 11);
-  $('write').onclick = () => edit();
-  $('write').hidden = mode === 'dm';
+  const inbox = mode === 'inbox';
+  $('write').innerHTML = ic(inbox ? 3 : mode === 'search' ? 18 : 11);
+  $('write').setAttribute('aria-label', inbox ? '새 쪽지' : '새 글');
+  $('write').onclick = inbox ? chooseRecipient : () => edit();
+  $('write').hidden = mode === 'dm' || mode === 'thread';
+  $('bottom').querySelector('.blue')?.setAttribute('aria-current', 'page');
   let list = P.filter((p) => viewable(p)),
     panel = '',
     html = '',
@@ -613,6 +727,10 @@ function draw() {
           has(user.following, p.u) ||
           p.shares.some((j) => has(user.following, j)),
       );
+    if (sub === 1) {
+      const activity = (p) => p.resharedAt?.[followedRepost(p)] || p.stamp;
+      list.sort((a, b) => activity(b) - activity(a) || sort(a, b));
+    }
     if (!sub) {
       const interests = new Map();
       for (const item of list.slice(0, 150))
@@ -629,7 +747,12 @@ function draw() {
         Math.min(8, p.likes.length + p.shares.length) * 30000;
       list.sort((a, b) => weight(b) - weight(a));
     }
-    if (!P.length)
+    if (sub === 1 && !list.length)
+      html = empty(
+        '<b>팔로잉 타임라인</b><p>팔로우한 계정의 새 글과 재게시가 여기에 표시돼.</p>' +
+          btn("go('search')", '계정 찾아보기', 'primary'),
+      );
+    else if (!P.length)
       html = empty(
         '<b>첫 야프를 올려 봐!</b><p>깃펜으로 직접 쓰거나 선택한 API로<br>첫 타임라인을 만들어 봐.</p>' +
           btn('loadBatch(false)', '첫 글 생성', 'primary') +
@@ -648,6 +771,11 @@ function draw() {
               (p.u === arg && p.k === 2) ||
               has(p.shares, arg),
     );
+    if (!can(me, arg)) list = [];
+    else if (!sub) {
+      const activity = (p) => p.resharedAt?.[arg] || p.stamp;
+      list.sort((a, b) => activity(b) - activity(a) || sort(a, b));
+    }
   } else if (mode === 'connections') {
     useList = false;
     panel =
@@ -673,58 +801,32 @@ function draw() {
     list = list.filter(
       (p) => p.ref === arg && (mode === 'quotes' ? p.k === 2 : p.k === 1),
     );
-    if (viewable(p)) list.unshift(p);
+    if (mode === 'thread') panel = '';
+    if (viewable(p)) {
+      const parents = mode === 'thread' ? parentsOf(p) : [];
+      threadParents = new Set(parents.map((row) => row.id));
+      list = [...parents, p, ...list];
+    } else {
+      list = [];
+      html = empty('삭제됐거나 볼 수 없는 게시물이에요.');
+    }
   } else if (mode === 'search') {
     ({ panel, html, list, useList } = renderSearch(list));
   } else if (mode === 'alerts') {
     useList = false;
     panel =
       '<div class=socialTitle>알림</div>' +
-      tabs(['전체', '새 게시물', '팔로우']);
-    html =
-      user.notes
-        .filter(
-          (n) =>
-            can(me, n.by) &&
-            (!sub || (sub === 1 ? n.text.includes('새 게시물') : n.id < 0)),
-        )
-        .map(alertRow)
-        .join('') || empty('아직 알림이 없어.');
+      tabs(['전체', '새 게시물', '팔로우', '멘션']);
+    html = alerts.map(alertRow).join('') || empty('아직 알림이 없어.');
   } else if (mode === 'inbox') {
     useList = false;
-    panel = '<div class=info>쪽지 · 야퍼 안에서만 주고받아.</div>';
-    html = [
-      ...new Set([
-        ...S.dm
-          .filter((d) => d.u === me || d.to === me)
-          .map((d) => (d.u === me ? d.to : d.u)),
-        ...people(),
-      ]),
-    ]
-      .filter((i) => i !== me && can(i, me))
-      .map((i) => account(i, "go('dm'," + i + ')'))
-      .join('');
+    panel = '<div class=socialTitle>쪽지</div>';
+    html = dmInbox();
   } else if (mode === 'dm') {
     useList = false;
-    panel = account(arg);
-    html =
-      '<div class=pad><div class=row><input id=dmtext type=text maxlength=800 placeholder="쪽지 보내기">' +
-      btn('postDM()', '보내기', 'primary') +
-      '</div>' +
-      S.dm
-        .filter(
-          (d) => (d.u === me && d.to === arg) || (d.u === arg && d.to === me),
-        )
-        .map(
-          (d) =>
-            '<div class="bubble ' +
-            (d.u === me ? 'mine' : '') +
-            '">' +
-            x(d.text) +
-            '</div>',
-        )
-        .join('') +
-      '</div>';
+    html = can(me, arg)
+      ? dmConversation()
+      : empty('차단한 계정과는 쪽지를 주고받을 수 없어.');
   }
   $('panel').innerHTML =
     panel +
@@ -736,9 +838,20 @@ function draw() {
     '<div id=progress class="' +
     (busy ? 'busy' : '') +
     '"></div>';
-  if (useList) html += list.slice(0, visible).map(card).join('');
+  const limit = visible + (mode === 'thread' ? threadParents.size : 0);
+  if (useList) html += list.slice(0, limit).map(card).join('');
   $('feed').innerHTML = html || empty('아직 여기에 표시할 내용이 없어.');
-  const more = useList && list.length > visible;
+  if (mode === 'dm' && $('dmtext')) {
+    const field = $('dmtext'),
+      log = $('dmLog');
+    field.dataset.key = dmKey();
+    log.scrollTop = dmPos ?? log.scrollHeight;
+    if (caret) {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(...caret);
+    }
+  }
+  const more = useList && list.length > limit;
   $('tail').innerHTML = more
     ? btn('nextPage()', '더 보기', 'blue')
     : isHome && P.length && sub !== 1
@@ -816,7 +929,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.6 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.7 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -885,6 +998,7 @@ function edit(k = 0, id = -1) {
   refId = id;
   composer();
   pop('editor');
+  $('message').focus({ preventScroll: true });
 }
 function composer() {
   $('editor').innerHTML =
@@ -907,10 +1021,16 @@ function composer() {
       'acct',
     ) +
     '<div class=pad>' +
-    (kind === 1 ? target(find(refId), false) : '') +
-    '<textarea id=message maxlength=280 oninput="draft().text=this.value;sync();schedule()" placeholder="' +
+    (kind === 1
+      ? '<div class=replyContext>' +
+        target(find(refId), false) +
+        '<small>@' +
+        x(A[find(refId).u].handle) +
+        ' 님에게 보내는 답글</small></div>'
+      : '') +
+    '<textarea id=message maxlength=280 oninput="draft().text=this.value;sync();schedule();suggestMention()" onclick="suggestMention()" placeholder="' +
     ['무슨 일이 일어나고 있나요?', '답글 쓰기', '인용에 덧붙일 말'][kind] +
-    '"></textarea><div id=images></div>' +
+    '"></textarea><div id=mentionMatches></div><div id=images></div>' +
     (kind === 2 ? target(find(refId), false) : '') +
     '<div class=row>' +
     btn("$('files').click()", ic(14) + ' 사진', 'blue') +
@@ -928,7 +1048,14 @@ function renderImages() {
   hydrate($('editor'));
 }
 function sync() {
-  $('count').textContent = draft().text.length + '/280';
+  const length = draft().text.length;
+  $('count').innerHTML =
+    '<span class=counterRing style="--turn:' +
+    length / 280 +
+    'turn"></span>' +
+    length +
+    '/280';
+  $('count').classList.toggle('nearLimit', length >= 260);
   $('send').disabled =
     editing || (!draft().text.trim() && !draft().imgs.length);
 }
@@ -1301,7 +1428,7 @@ function settings(values = C) {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.6</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.7</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
  <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>
@@ -1645,6 +1772,7 @@ async function randomDraft() {
     d.text = str(r.text);
     save();
     if (key === dkey() && $('editor').open) {
+      $('mentionMatches').replaceChildren();
       $('message').value = d.text;
       sync();
       $('editor').querySelector('.notice')?.remove();

@@ -414,12 +414,10 @@ let candidates = [],
   searchY = 0;
 const isLooking = () =>
   document.querySelector('main').classList.contains('looking');
-function savedMatches(term) {
+function savedMatches(term, followedOnly = searchFollowed) {
   const s = canon(term).replace(/^@/, '');
   return people()
-    .filter(
-      (i) => can(me, i) && (!searchFollowed || A[me].following.includes(i)),
-    )
+    .filter((i) => can(me, i) && (!followedOnly || A[me].following.includes(i)))
     .map((i) => {
       const a = A[i],
         h = canon(a.handle),
@@ -986,4 +984,237 @@ function renderSearch(posts) {
       : '';
   const stories = sub === 3 ? '' : editorial(match);
   return { panel, list: matches, html: featured + stories, useList: true };
+}
+
+// Keep private drafts out of public posts and generation context.
+const dmKey = () => me + ':' + arg;
+function keepDM(field) {
+  const drafts = (S.dmDrafts ??= {});
+  if (field.value) drafts[dmKey()] = field.value;
+  else delete drafts[dmKey()];
+  $('dmSend').disabled = !field.value.trim();
+  schedule();
+}
+function chooseRecipient() {
+  sheet(
+    header('새 쪽지', 'sheet') +
+      '<div class=info><input type=search id=recipient placeholder="이름 또는 @아이디" aria-label="쪽지 받을 사람"></div><div id=recipients></div>',
+  );
+  const field = $('recipient');
+  field.oninput = () => {
+    $('recipients').innerHTML =
+      savedMatches(field.value, false)
+        .filter((i) => i !== me)
+        .map((i) => account(i, "go('dm'," + i + ')'))
+        .join('') || empty('일치하는 계정이 없어.');
+  };
+  field.oninput();
+  field.focus();
+}
+function dmInbox() {
+  const last = new Map(),
+    unreadCounts = new Map();
+  for (const d of S.dm) {
+    if (d.u !== me && d.to !== me) continue;
+    const other = d.u === me ? d.to : d.u;
+    if (!last.has(other)) last.set(other, d);
+    if (d.to === me && !d.read)
+      unreadCounts.set(other, (unreadCounts.get(other) || 0) + 1);
+  }
+  const ids = [...new Set([...last.keys(), ...people()])].filter(
+    (i) => i !== me && can(me, i),
+  );
+  return (
+    ids
+      .map((i) => {
+        const d = last.get(i),
+          u = A[i],
+          draft = S.dmDrafts?.[me + ':' + i],
+          n = unreadCounts.get(i);
+        const summary = draft
+          ? '임시 저장 · ' + draft
+          : d
+            ? (d.u === me ? '나: ' : '') + d.text
+            : '@' + u.handle;
+        return btn(
+          "go('dm'," + i + ')',
+          av(i, 46) +
+            '<div class=content><div class=meta><b>' +
+            x(u.name) +
+            '</b>' +
+            (d
+              ? '<small>@' +
+                x(u.handle) +
+                '</small><small>· ' +
+                time(d.time) +
+                '</small>'
+              : '') +
+            '</div><div class=snippet>' +
+            x(summary) +
+            '</div></div>' +
+            (n ? '<span class=badge>' + n + '</span>' : ''),
+          'acct conversation' + (n ? ' unread' : ''),
+        );
+      })
+      .join('') || empty('아직 쪽지를 보낼 계정이 없어.')
+  );
+}
+const localTime = (stamp) =>
+  new Date(stamp).toLocaleTimeString('ko-KR', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+const localDate = (stamp) =>
+  new Date(stamp).toLocaleDateString('ko-KR', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+function dmConversation() {
+  const messages = S.dm
+    .filter((d) => (d.u === me && d.to === arg) || (d.u === arg && d.to === me))
+    .reverse();
+  const draft = S.dmDrafts?.[dmKey()] || '';
+  let day = '';
+  return (
+    '<div class=dmLog id=dmLog>' +
+    (messages
+      .map((d) => {
+        const stamp = localDate(d.time);
+        const label =
+          day !== stamp ? '<div class="center muted">' + stamp + '</div>' : '';
+        day = stamp;
+        return (
+          label +
+          '<div class="chatLine ' +
+          (d.u === me ? 'outgoing' : '') +
+          '"><div class="bubble ' +
+          (d.u === me ? 'mine' : '') +
+          '">' +
+          x(d.text) +
+          '</div><small>' +
+          localTime(d.time) +
+          '</small></div>'
+        );
+      })
+      .join('') || empty('첫 쪽지를 보내 보세요.')) +
+    '</div><form class="dmBar row" onsubmit="event.preventDefault();postDM()">' +
+    '<input id=dmtext type=text autocomplete=off maxlength=800 placeholder="쪽지 보내기" aria-label="쪽지 입력" oninput="keepDM(this)" value="' +
+    x(draft) +
+    '">' +
+    '<button id=dmSend class=primary ' +
+    (draft.trim() ? '' : 'disabled') +
+    '>보내기</button></form>'
+  );
+}
+function postDetails(p, quotes) {
+  const stats = [
+    [p.shares.length, '재게시', 'peopleList(' + p.id + ')'],
+    [quotes, '인용', "go('quotes'," + p.id + ')'],
+    [p.likes.length, '마음', 'peopleList(' + p.id + ')'],
+  ]
+    .filter(([n]) => n)
+    .map(([n, t, a]) => btn(a, '<b>' + n + '</b> ' + t))
+    .join('');
+  return (
+    '<div class=postStamp>' +
+    localTime(p.stamp) +
+    ' · ' +
+    localDate(p.stamp) +
+    '</div>' +
+    (stats ? '<div class=postStats>' + stats + '</div>' : '')
+  );
+}
+function parentsOf(post) {
+  const parents = [],
+    seen = new Set([post.id]);
+  while (post.k === 1 && !seen.has(post.ref)) {
+    const prior = find(post.ref);
+    if (!viewable(prior)) break;
+    seen.add(prior.id);
+    parents.unshift(prior);
+    post = prior;
+  }
+  return parents;
+}
+function followedRepost(p) {
+  let latest;
+  for (const id of p.shares) {
+    if (!can(me, id) || !A[me].following.includes(id)) continue;
+    if (
+      latest === undefined ||
+      (p.resharedAt?.[id] || 0) > (p.resharedAt?.[latest] || 0)
+    )
+      latest = id;
+  }
+  return latest;
+}
+function repostLabel(p) {
+  const i =
+    mode === 'profile' && sub === 0 && p.shares.includes(arg)
+      ? arg
+      : mode === 'home'
+        ? followedRepost(p)
+        : undefined;
+  if (i === undefined || i === p.u) return '';
+  return btn(
+    "go('profile'," + i + ')',
+    ic(6) + x(A[i].name) + ' 님이 재게시함',
+    'repostBy',
+  );
+}
+function openPost(event, id) {
+  if (
+    event.target.closest('button, a, img, [role=button]') ||
+    window.getSelection()?.toString()
+  )
+    return;
+  if (mode !== 'thread' || id !== arg) go('thread', id);
+}
+function suggestMention() {
+  const field = $('message'),
+    box = $('mentionMatches');
+  if (!field || !box) return;
+  const m = field.value
+    .slice(0, field.selectionStart)
+    .match(/(?:^|\s)@([\p{L}\p{N}_]*)$/u);
+  box.innerHTML = m
+    ? people()
+        .filter(
+          (i) =>
+            i !== author &&
+            can(author, i) &&
+            canon(A[i].handle + ' ' + A[i].name).includes(canon(m[1])),
+        )
+        .sort(
+          (i, j) =>
+            Number(A[author].following.includes(j)) -
+            Number(A[author].following.includes(i)),
+        )
+        .slice(0, 5)
+        .map((i) =>
+          btn(
+            'insertMention(' + i + ')',
+            av(i, 32) +
+              '<span class=personText><b>' +
+              x(A[i].name) +
+              '</b><small>@' +
+              x(A[i].handle) +
+              '</small></span>',
+            'personLink',
+          ),
+        )
+        .join('')
+    : '';
+}
+function insertMention(i) {
+  const field = $('message'),
+    end = field.selectionStart,
+    start = field.value.lastIndexOf('@', end - 1);
+  const value = '@' + A[i].handle + ' ';
+  if (start < 0 || field.value.length + value.length - end + start > 280)
+    return tell('남은 글자 수가 부족해.');
+  field.setRangeText(value, start, end, 'end');
+  field.focus();
+  field.dispatchEvent(new Event('input', { bubbles: true }));
 }
