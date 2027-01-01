@@ -80,6 +80,11 @@ const time = (t) => {
         : Math.floor(m / 1440) + '일';
 };
 function tell(t, fail = false) {
+  if ($('autoForm').open && $('feedback')) {
+    $('feedback').textContent = t;
+    $('autoForm').scrollTop = 0;
+    return;
+  }
   const el = $('toast'),
     top = [...document.querySelectorAll('dialog[open]')].at(-1);
   if (top) {
@@ -118,10 +123,12 @@ const storage = (store, key, value) =>
 function save() {
   if (!S) return;
   clearTimeout(saveTimer);
-  return storage('chats', host.id, S).catch((e) => {
-    stopAuto = true;
-    tell(e.message, true);
-  });
+  return storage('chats', host.id, S)
+    .then(() => true)
+    .catch((e) => {
+      stopAuto = true;
+      tell(e.message, true);
+    });
 }
 const schedule = () => {
   clearTimeout(saveTimer);
@@ -598,9 +605,9 @@ function draw() {
     }
     if (!P.length)
       html = empty(
-        '<b>첫 야프를 올려 봐!</b><p>깃펜으로 직접 쓰거나 메인 API로<br>첫 타임라인을 만들어 봐.</p>' +
+        '<b>첫 야프를 올려 봐!</b><p>깃펜으로 직접 쓰거나 선택한 API로<br>첫 타임라인을 만들어 봐.</p>' +
           btn('loadBatch(false)', '첫 글 생성', 'primary') +
-          '<p>생성 시 메인 API 사용량이 발생해.<br>채팅·로어북 참조는 설정에서 켤 수 있어.</p>',
+          '<p>생성 시 선택한 API 사용량이 발생해.<br>채팅·로어북 참조는 설정에서 켤 수 있어.</p>',
       );
   } else if (mode === 'profile') {
     let u = A[arg];
@@ -866,7 +873,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper β 0.1 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.2 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -963,7 +970,7 @@ function composer() {
     btn("$('files').click()", ic(14) + ' 사진', 'blue') +
     '<input type=file multiple hidden id=files accept="image/jpeg,image/png,image/webp,image/gif" onchange="upload(this)">' +
     btn('randomDraft()', ic(13) + ' 랜덤 초안', 'pill blue') +
-    '<small id=count></small></div><div class=hint>사진 최대 4장 · 초안은 작성자별로 따로 보관돼. 랜덤 초안은 메인 API를 호출해.</div>' +
+    '<small id=count></small></div><div class=hint>사진 최대 4장 · 초안은 작성자별로 따로 보관돼. 랜덤 초안은 선택한 API를 호출해.</div>' +
     btn('clearDraft()', '초안 지우기', 'muted') +
     '</div>';
   $('message').value = draft().text;
@@ -1030,76 +1037,260 @@ function publish() {
   else go('home');
   tell(A[author].name + ' 명의로 게시했어.');
 }
+const rangeFields = {
+  depth: [1, 200, 14],
+  perMessage: [50, 5000, 340],
+  entryCount: [1, 50, 5],
+  perEntry: [50, 5000, 480],
+  budget: [200, 60000, 8000],
+};
+const defaultsKey = 'yapper.b2.defaults.' + host?.handle;
+function extraDefaults() {
+  return {
+    profile: '',
+    match: 'rank',
+    bookMode: 'linked',
+    picked: [],
+    ...Object.fromEntries(
+      Object.entries(rangeFields).map(([k, v]) => [k, v[2]]),
+    ),
+  };
+}
+function numeric(id, label) {
+  const [min, max, d] = rangeFields[id];
+  return (
+    '<label class=row>' +
+    label +
+    '<input id="' +
+    id +
+    '" type=number min="' +
+    min +
+    '" max="' +
+    max +
+    '" value="' +
+    (C[id] ?? d) +
+    '"></label>'
+  );
+}
+function apiOptions(current) {
+  const { main, profiles } = host.connections();
+  const options = [{ id: '', label: '메인 API · ' + main }, ...profiles];
+  if (current && !profiles.some((p) => p.id === current))
+    options.push({
+      id: current,
+      label: '사용할 수 없는 프로필 · 다시 선택해 줘',
+    });
+  return options
+    .map(
+      (p) =>
+        '<option value="' +
+        x(p.id) +
+        '" ' +
+        (p.id === current ? 'selected' : '') +
+        '>' +
+        x(p.label) +
+        '</option>',
+    )
+    .join('');
+}
+function refreshAPI() {
+  $('profile').innerHTML = apiOptions($('profile').value);
+  $('testStatus').textContent =
+    '연결 관리자에서 사용 가능한 프로필 ' +
+    host.connections().profiles.length +
+    '개';
+}
+async function testAPI() {
+  if (busy) return;
+  const b = $('testButton');
+  b.disabled = true;
+  busy = true;
+  const status = $('testStatus');
+  try {
+    const profile = $('profile').value;
+    if (profile && !host.connections().profiles.some((p) => p.id === profile))
+      throw Error('프로필을 다시 선택해 줘.');
+    status.textContent = '응답 확인 중…';
+    charge('text');
+    const out = await host.generate('Reply with OK.', 'OK', 128, profile);
+    if (!str(out)) throw Error('빈 응답');
+    status.textContent = '연결 성공 · 텍스트 응답을 받았어.';
+  } catch (e) {
+    status.textContent =
+      '연결 확인 실패 · 인증, 프로필, 모델, 한도를 확인해 줘.';
+  } finally {
+    b.disabled = false;
+    busy = false;
+    updateUsage();
+  }
+}
+function updateUsage() {
+  const u = usage();
+  $('used').textContent =
+    '오늘 사용량　텍스트 ' +
+    u.text +
+    ' / ' +
+    C.limit +
+    '　사진 ' +
+    u.photo +
+    ' / ' +
+    C.photoLimit;
+}
+function readContextForm() {
+  const data = {
+    chat: $('chat').checked,
+    lore: $('lore').checked,
+    bookMode: $('bookMode').value,
+    match: $('match').value,
+    picked: [...$('books').querySelectorAll('input:checked')].map(
+      (e) => e.value,
+    ),
+  };
+  for (const [k, [min, max]] of Object.entries(rangeFields)) {
+    const el = $(k);
+    if (!el.value || !el.checkValidity()) {
+      el.reportValidity();
+      throw Error(min + '~' + max + ' 사이의 정수를 입력해 줘.');
+    }
+    data[k] = Number(el.value);
+  }
+  return data;
+}
+function toggleContext() {
+  $('chatOptions').hidden = !$('chat').checked;
+  $('loreOptions').hidden = !$('lore').checked;
+  $('books').hidden = $('bookMode').value !== 'pick';
+  $('linked').hidden = !$('books').hidden;
+  $('preview').textContent = '';
+}
+async function preview() {
+  const box = $('preview');
+  box.textContent = '항목 확인 중…';
+  try {
+    const data = readContextForm();
+    const { recent, lore } = await host.context(data.chat, data.lore, '', data);
+    box.textContent =
+      '채팅 ' +
+      recent.length +
+      '개 · 로어북 ' +
+      lore.length +
+      '개 · 본문 ' +
+      [...recent, ...lore].reduce((sum, t) => sum + t.length, 0) +
+      '자\n' +
+      [...recent, ...lore.map((t, i) => '항목 ' + (i + 1) + ' · ' + t)].join(
+        '\n\n',
+      );
+  } catch (e) {
+    box.textContent = '미리보기를 만들지 못했어. 선택한 책과 숫자를 확인해 줘.';
+  }
+}
 function settings() {
   dismissAll();
-  const u = usage(),
-    books = host.books(),
-    choices = people().filter((i) => A[i].type !== 'npc');
+  const choices = people().filter((i) => A[i].type !== 'npc'),
+    all = host.allBooks(),
+    linked = host.books();
+  const bookList = all
+    .map(
+      (n) =>
+        '<label class=book><input type=checkbox value="' +
+        x(n) +
+        '" ' +
+        (C.picked.includes(n) ? 'checked' : '') +
+        '><span>' +
+        x(n) +
+        (linked.includes(n) ? ' · 연결됨' : '') +
+        '</span></label>',
+    )
+    .join('');
   $('autoForm').innerHTML =
-    '<header>' +
-    btn("dismiss('autoForm')", '닫기') +
-    '<b>야퍼 설정</b>' +
-    btn('applySettings()', '저장', 'primary') +
-    '</header><div class=pad><div class=info>오늘 텍스트 ' +
-    u.text +
-    '회 · 이미지 ' +
-    u.photo +
-    '회 사용<br>텍스트 요청에는 선택된 작성자 설정과 관련 글이 포함돼. 메인 API와 Vertex 사용료가 발생할 수 있어. 한도는 이 브라우저의 같은 실리태번 사용자 기준이야.</div>' +
-    check('on', '자동 생성', C.on) +
-    check('scroll', '스크롤로 이전 글 자동 생성', C.scroll) +
-    check('npc', '새 NPC와 일상 글 생성', C.npc) +
-    '<label class=row>자동 실행 간격 (분)<input id=minutes type=number min=1 max=120 value="' +
-    C.minutes +
-    '"></label><label class=row>하루 텍스트 호출 한도<input id=limit type=number min=0 max=300 value="' +
-    C.limit +
-    '"></label>' +
-    '<h3>자동 활동 계정</h3><div class=muted>선택한 계정과 활성화한 NPC만 자동으로 활동해. 직접 작성은 항상 가능해.</div><div class=crop>' +
-    choices
-      .map((i) =>
-        check(
-          'who' + i,
-          x(A[i].name) +
-            ' · ' +
-            (A[i].type === 'persona' ? '페르소나' : '캐릭터'),
-          has(C.who, i),
-        ),
-      )
-      .join('') +
-    '</div>' +
-    '<h3>자동 활동 종류</h3>' +
-    [...labels, '재게시', '마음', '팔로우 / 취소', '쪽지 발송']
-      .map((s, i) => check('what' + i, s, has(C.what, i)))
-      .join('') +
-    '<div class=info>쪽지는 야퍼 안에서만 보내. 직접 쓴 초안과 첨부 사진은 자동 글에 사용하지 않아.</div>' +
-    '<h3>세계관과 채팅</h3>' +
-    check('chat', '최근 채팅 14개 참조', C.chat) +
-    check('lore', '연결된 로어북 참조', C.lore) +
-    '<div class=muted>' +
-    x(books.join(' · ') || '연결된 로어북 없음') +
-    '<br>참조를 켜면 해당 내용 일부를 메인 API에 전송해. 비밀이 섞이면 참조를 꺼 줘. 공개 범위는 AI가 판단하므로 완벽히 보장되지 않아.</div>' +
-    '<label class=row>세계관 반영 <input id=world type=range min=0 max=100 step=5 value="' +
-    C.world +
-    '" oninput="this.nextSibling.textContent=this.value+\'%\'"><span>' +
-    C.world +
-    '%</span></label><label class=row>주인공 비중 <input id=focus type=range min=0 max=100 step=5 value="' +
-    C.focus +
-    '" oninput="this.nextSibling.textContent=this.value+\'%\'"><span>' +
-    C.focus +
-    '%</span></label>' +
-    '<label class=row>출력 언어<select id=lang><option>한국어</option><option>English</option></select></label>' +
-    '<h3>사진 · Vertex AI</h3><label class=row>이미지 생성<select id=image><option value=off>끔</option><option value=click>클릭할 때</option><option value=auto>화면에 보일 때</option></select></label><input id=model type=text placeholder="Vertex Imagen 모델 ID" value="' +
-    x(C.model) +
-    '"><label class=row>하루 이미지 한도<input type=number min=0 max=100 id=photoLimit value="' +
-    C.photoLimit +
-    '"></label><div class=muted>실리태번의 Vertex 인증과 Imagen 모델이 필요해. 키는 입력하지 마. 직접 첨부한 사진은 전송하지 않아.</div>' +
-    '<h3>저장 공간</h3><div class=muted>현재 채팅만 이 브라우저에 저장돼. 브라우저 사이트 데이터 삭제 시 함께 사라져.</div>' +
-    btn('exportData()', '게시글 텍스트 내보내기', 'blue') +
-    '</div>';
-  $('lang').value = C.lang;
-  $('image').value = C.image;
-  pop('autoForm');
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.2</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+ <div id=feedback role=status></div><div class=pad>
+ <div class="scope muted">${x(host.title)}</div>
+ <div id=used class=muted></div>
+ <details open><summary>텍스트 API</summary>
+ <select aria-label="텍스트 연결" id=profile>${apiOptions(C.profile)}</select>
+ <div class=muted>메인 연결 또는 실리태번 연결 관리자에 저장된 프로필을 사용해. API 키는 실리태번에서 관리해.</div>
+ <div class=row><button class="pill blue" onclick="refreshAPI()">목록 갱신</button><button id=testButton class="pill blue" onclick="testAPI()">연결 테스트</button></div>
+ <div class=muted id=testStatus>테스트는 채팅 없이 텍스트 1회를 요청해. 요금이 발생할 수 있어.</div>
+ </details>
+ <details open><summary>채팅과 로어북</summary>
+ ${check('chat', '최근 채팅 참조', C.chat)}
+ <div id=chatOptions>${numeric('depth', '최근 메시지 수') + numeric('perMessage', '메시지당 최대 글자 수')}<div class=muted>시스템 메시지는 빼고 각 메시지의 끝부분부터 가져와.</div></div>
+ ${check('lore', '로어북 참조', C.lore)}
+ <div id=loreOptions>
+ <select id=bookMode aria-label="로어북 범위"><option value=linked>현재 연결된 책 자동 선택</option><option value=pick>사용할 책 직접 선택</option></select>
+ <div id=linked class=muted>${x(linked.join(' · ') || '연결된 로어북 없음')}</div>
+ <div id=books class=crop>${bookList || '<small>사용 가능한 책이 없어.</small>'}</div>
+ <select id=match aria-label="항목 선택 방식"><option value=rank>관련도순 · 부족하면 다른 항목 포함</option><option value=strict>키워드 일치 또는 상시 항목만</option></select>
+ ${numeric('entryCount', '최대 항목 수') + numeric('perEntry', '항목당 최대 글자 수')}
+ </div>
+ ${numeric('budget', '참조 본문 총 글자 수')}
+ <div class=muted>최근 채팅을 먼저 채우고 남은 만큼 로어북을 넣어. 작성자 설정과 야퍼 글은 별도야. 활성화한 내용은 선택한 API에 전송돼.</div>
+ <button class=blue onclick="preview()">참조 미리보기 · API 호출 없음</button>
+ <div class=muted>실제 생성 때는 글 주제에 따라 선택 항목이 달라질 수 있어.</div><div id=preview></div>
+ </details>
+ <details><summary>자동 생성과 호출 한도</summary>
+ ${check('on', '자동 생성', C.on) + check('scroll', '스크롤로 이전 글 생성', C.scroll) + check('npc', 'NPC와 일상 글 생성', C.npc)}
+ <label class=row>실행 간격 (분)<input id=minutes type=number min=1 max=120 value="${C.minutes}"></label>
+ <label class=row>하루 텍스트 한도<input id=limit type=number min=0 max=300 value="${C.limit}"></label>
+ <div ${host.defaultMode ? 'hidden' : ''}><h3>자동 활동 계정</h3><div class=crop>${choices.map((i) => check('who' + i, x(A[i].name) + ' · ' + (A[i].type === 'persona' ? '페르소나' : '캐릭터'), has(C.who, i))).join('')}</div></div>
+ <h3>자동 활동 종류</h3>${[...labels, '재게시', '마음', '팔로우 / 취소', '쪽지 발송'].map((s, i) => check('what' + i, s, has(C.what, i))).join('')}
+ <div class=muted>피드를 열었을 때만 자동으로 활동해. 하루 사용량은 같은 브라우저의 실리태번 사용자 기준이야.</div></details>
+ <details><summary>세계관과 언어</summary>
+ ${[
+   ['world', '세계관 반영'],
+   ['focus', '주인공 비중'],
+ ]
+   .map(
+     ([k, t]) =>
+       '<label class=row>' +
+       t +
+       '<input id=' +
+       k +
+       ' type=range min=0 max=100 step=5 value="' +
+       C[k] +
+       '" oninput="this.nextSibling.textContent=this.value+\'%\'"><span>' +
+       C[k] +
+       '%</span></label>',
+   )
+   .join('')}
+ <label class=row>출력 언어<select id=lang><option>한국어</option><option>English</option></select></label></details>
+ <details><summary>이미지 · Vertex AI</summary>
+ <label class=row>이미지 생성<select id=image><option value=off>끔</option><option value=click>클릭할 때</option><option value=auto>화면에 보일 때</option></select></label>
+ <input id=model type=text aria-label="Imagen 모델 ID" placeholder="Vertex Imagen 모델 ID" value="${x(C.model)}">
+ <label class=row>하루 이미지 한도<input type=number min=0 max=100 id=photoLimit value="${C.photoLimit}"></label>
+ <div class=muted>실리태번 Vertex 인증과 Imagen 모델이 필요해. 직접 첨부한 사진은 전송하지 않아.</div></details>
+ ${host.defaultMode ? '<p class=muted>야퍼를 처음 열 채팅에 적용돼. 자동 활동 계정은 채팅에서 선택해.</p>' : '<details><summary>저장 공간</summary><div class=muted>이 브라우저에 채팅별로 저장돼. 사이트 데이터를 지우면 함께 사라져.</div>' + btn('exportData()', '게시글 텍스트 내보내기', 'blue') + '</details>'}
+ </div>`;
+  for (const k of ['lang', 'image', 'match', 'bookMode']) $(k).value = C[k];
+  $('autoForm').oninput = () => {
+    $('feedback').textContent = '';
+    toggleContext();
+  };
+  updateUsage();
+  toggleContext();
+  if (host.inline) $('autoForm').setAttribute('open', '');
+  else pop('autoForm');
 }
-function applySettings() {
+async function applySettings() {
+  if (!host.valid()) return;
+  if (busy) return tell('현재 생성이 끝나면 저장해 줘.');
+  let fields;
+  try {
+    fields = readContextForm();
+  } catch (e) {
+    return tell(e.message);
+  }
+  if (fields.lore && fields.bookMode === 'pick' && !fields.picked.length)
+    return tell('참조할 로어북을 하나 이상 골라 줘.');
+  if (
+    $('profile').value &&
+    !host.connections().profiles.some((p) => p.id === $('profile').value)
+  )
+    return tell('사용할 수 있는 연결을 선택해 줘.');
+  if (host.defaultMode && $('on').checked && !$('npc').checked)
+    return tell('새 채팅 기본값에서 자동 생성을 쓰려면 NPC도 켜 줘.');
+  Object.assign(fields, { profile: $('profile').value });
   const val = (k) => $(k).checked,
     num = (k) =>
       Math.min(+$(k).max, Math.max(+$(k).min, Math.floor(+$(k).value)));
@@ -1117,6 +1308,7 @@ function applySettings() {
   if (val('on') && ![0, 1, 2, 3, 4, 5, 6].some((i) => val('what' + i)))
     return tell('자동으로 할 활동을 하나 이상 선택해 줘.');
   const prior = C.on;
+  Object.assign(C, fields);
   for (let k of ['on', 'scroll', 'npc', 'chat', 'lore']) C[k] = val(k);
   for (let k of ['world', 'focus', 'limit', 'photoLimit', 'minutes'])
     C[k] = num(k);
@@ -1128,7 +1320,20 @@ function applySettings() {
   stopAuto = false;
   photoPaused = false;
   autoAt = Date.now();
-  save();
+  if (host.defaultMode) {
+    const { who, theme, ...preset } = C;
+    try {
+      localStorage.setItem(defaultsKey, JSON.stringify(preset));
+    } catch {
+      return tell('브라우저 저장 공간을 확인해 줘.');
+    }
+  } else if (!(await save())) return;
+  if (host.inline) {
+    updateUsage();
+    $('feedback').textContent = '저장했어. 다음에 야퍼를 열면 적용돼.';
+    $('autoForm').scrollTop = 0;
+    return;
+  }
   dismissAll();
   draw();
   if (C.on && !prior && !P.length && has(C.what, 0)) loadBatch(false, true);
@@ -1164,8 +1369,10 @@ function who(i) {
   };
 }
 async function request(task, data, n, withContext = true) {
+  if (C.profile && !host.connections().profiles.some((p) => p.id === C.profile))
+    throw Error('설정에서 사용할 API 프로필을 다시 선택해 줘.');
   let context = withContext
-    ? await host.context(C.chat, C.lore, JSON.stringify(data))
+    ? await host.context(C.chat, C.lore, JSON.stringify(data), C)
     : {};
   if (!host.valid()) throw Error('채팅이 바뀌었어.');
   const system =
@@ -1185,8 +1392,9 @@ async function request(task, data, n, withContext = true) {
       }),
     ),
     n,
+    C.profile,
   );
-  if (typeof raw !== 'string') throw Error('메인 API 응답이 비어 있어.');
+  if (typeof raw !== 'string') throw Error('선택한 API 응답이 비어 있어.');
   let a = raw.indexOf('{'),
     b = raw.lastIndexOf('}');
   try {
@@ -1228,7 +1436,7 @@ async function randomDraft() {
   if (old && !confirm('직접 쓴 문장을 랜덤 초안으로 바꿀까?')) return;
   if (kind && !viewable(find(refId), author))
     return tell('이 작성자는 원문을 볼 수 없어.');
-  tell('메인 API로 초안을 만드는 중…');
+  tell('선택한 API로 초안을 만드는 중…');
   await job(async () => {
     let r = await request(
       'Return {"text":"..."} for this author and action, max 260 characters.',
@@ -1542,6 +1750,10 @@ async function start() {
   A = S.accounts;
   P = S.posts;
   connect();
+  let initial = {};
+  try {
+    initial = JSON.parse(localStorage.getItem(defaultsKey) || '{}');
+  } catch {}
   C = S.config ??= {
     on: false,
     scroll: true,
@@ -1559,12 +1771,19 @@ async function start() {
     theme: '',
     who: cast,
     what: [0, 1, 2, 3, 4],
+    ...initial,
   };
+  C = S.config = { ...extraDefaults(), ...C };
+  if (host.inline) {
+    document.body.className = 'inline dark';
+    settings();
+    return;
+  }
   document.body.className = C.theme;
   save();
   draw();
   autoAt = Date.now();
-  if (!P.length && C.on) loadBatch(false, true);
+  if (!P.length && C.on && has(C.what, 0)) loadBatch(false, true);
   setInterval(() => {
     if (
       !host.valid() ||

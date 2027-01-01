@@ -709,3 +709,118 @@ button[disabled] {
   box-shadow: 0 3px 12px #0002;
   border-radius: 24px;
 }
+.inline main {
+  display: none;
+}
+.inline #autoForm {
+  border-radius: 0;
+  width: 100%;
+  max-height: none;
+  height: 100dvh;
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  margin: 0;
+}
+#autoForm header {
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+#autoForm .pad {
+  padding: 12px 14px 22px;
+}
+#autoForm .scope {
+  color: var(--ink);
+  font-weight: bold;
+  overflow-wrap: anywhere;
+  margin-bottom: 3px;
+}
+#autoForm details {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 0 7px;
+}
+#autoForm summary {
+  cursor: pointer;
+  font-weight: bold;
+  padding: 10px 0;
+  color: var(--ink);
+}
+#autoForm summary::marker {
+  color: var(--blue);
+}
+#autoForm select {
+  max-width: 100%;
+  display: block;
+  width: 100%;
+  background: var(--soft);
+  margin: 4px 0 8px;
+  text-overflow: ellipsis;
+}
+#autoForm .row select {
+  max-width: 56%;
+}
+#autoForm input[type='number'] {
+  width: 75px;
+  border: 1px solid var(--line);
+  padding: 7px 6px;
+  text-align: right;
+  border-radius: 9px;
+}
+#autoForm input[type='range'] {
+  width: 35%;
+  min-width: 55px;
+}
+#autoForm .row {
+  font-size: 14px;
+  gap: 5px;
+  margin: 4px 0;
+}
+#autoForm .muted {
+  line-height: 1.6;
+  margin: 4px 0;
+}
+#autoForm .book {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+#autoForm .book input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blue);
+}
+#autoForm .book span {
+  min-width: 0;
+}
+#autoForm .pill {
+  font-size: 13px;
+  padding: 0 9px;
+}
+#testStatus {
+  color: var(--muted);
+  font-size: 12px;
+}
+#feedback:not(:empty),
+#preview:not(:empty) {
+  background: var(--soft);
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#preview {
+  max-height: 220px;
+  overflow: auto;
+}
+#feedback {
+  color: var(--ink);
+}
+#autoForm .crop {
+  max-height: 185px;
+}
+#autoForm input[type='text'] {
+  font-size: 14px;
+}

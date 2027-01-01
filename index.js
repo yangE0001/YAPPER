@@ -13,21 +13,52 @@ function chat(c) {
     current(c),
   ]);
 }
+let panel;
+function unmountPanel() {
+  panel?.remove();
+  panel = null;
+}
 function close() {
   frame?.remove();
   frame = null;
+  if (document.getElementById('yapper-settings')?.open) open(true);
 }
 function notice(t) {
   if (window.toastr) window.toastr.info(t, 'Yapper');
   else alert(t);
 }
-async function open() {
-  if (frame || openPending) return;
+function apiProfiles(c) {
+  try {
+    return (
+      c.ConnectionManagerRequestService?.getSupportedProfiles?.() || []
+    ).map((p) => ({
+      id: p.id,
+      label: [p.name, p.api, p.model].filter(Boolean).join(' · '),
+    }));
+  } catch {
+    return [];
+  }
+}
+function mainLabel(c) {
+  const source =
+    c.mainApi === 'openai'
+      ? c.chatCompletionSettings?.chat_completion_source
+      : c.mainApi;
+  let model = '';
+  try {
+    if (c.mainApi === 'openai') model = c.getChatCompletionModel?.();
+  } catch {}
+  return [source, model].filter(Boolean).join(' · ') || '실리태번 기본 연결';
+}
+async function open(inline = false) {
+  if (frame || openPending || (inline && panel)) return;
+  if (!inline) unmountPanel();
   openPending = true;
   try {
     const [persona, wi, user] = await modules,
       c = ctx();
-    if (!current(c)) return notice('먼저 캐릭터나 그룹 채팅을 열어 줘.');
+    if (!inline && !current(c))
+      return notice('먼저 캐릭터나 그룹 채팅을 열어 줘.');
     const identity = chat(c),
       handle = user.getCurrentUserHandle?.() || 'local',
       p = c.powerUserSettings || {};
@@ -75,8 +106,10 @@ async function open() {
         cast.push(profiles.at(-1).key);
     }
     const f = document.createElement('iframe');
-    frame = f;
-    const valid = () => f === frame && identity === chat(ctx());
+    if (inline) panel = f;
+    else frame = f;
+    const valid = () =>
+      f === (inline ? panel : frame) && identity === chat(ctx());
     const check = () => {
       if (!valid()) throw Error('채팅이 변경됐어. 다시 열어 줘.');
     };
@@ -105,6 +138,18 @@ async function open() {
       ];
     };
     f.yapper = {
+      inline,
+      defaultMode: !current(c),
+      title: current(c)
+        ? String(c.name2 || group?.name || '현재 채팅') + ' · ' + current(c)
+        : '새 채팅 기본값',
+      connections: () => ({
+        main: mainLabel(ctx()),
+        profiles: apiProfiles(ctx()),
+      }),
+      allBooks: () => [
+        ...new Set([...bookNames(), ...(ctx().getWorldInfoNames?.() || [])]),
+      ],
       handle,
       id: JSON.stringify([handle, identity]),
       profiles,
@@ -116,67 +161,103 @@ async function open() {
         c.extensionSettings?.sd?.google_api === 'vertexai'
           ? c.extensionSettings.sd.model
           : '',
-      async context(useChat, useBooks, query) {
-        check();
-        let now = ctx();
-        const lines = useChat
-          ? now.chat
-              .filter((x) => !x.is_system && x.mes)
-              .slice(-14)
-              .map(
-                (m) =>
-                  String(m.name).slice(0, 50) +
-                  ': ' +
-                  String(m.mes)
-                    .replace(/<[^>]+>/g, '')
-                    .slice(-340),
-              )
-          : [];
-        const corpus = (query + ' ' + lines.join(' ')).toLowerCase(),
-          entries = [];
-        if (useBooks)
-          for (const title of bookNames()) {
-            check();
-            const book = await now.loadWorldInfo(title);
-            for (const e of Object.values(book?.entries || {})) {
-              if (
-                !e ||
-                e.disable ||
-                e.disabled ||
-                !e.content ||
-                e.characterFilter?.names?.length ||
-                e.characterFilter?.tags?.length
-              )
-                continue;
-              const keys = Array.isArray(e.key) ? e.key : [];
-              const score =
-                (e.constant ? 2 : 0) +
-                keys.filter(
-                  (k) =>
-                    typeof k === 'string' &&
-                    k.length > 1 &&
-                    corpus.includes(k.toLowerCase()),
-                ).length *
-                  4;
-              entries.push({ score, content: String(e.content).slice(0, 480) });
-            }
-          }
-        check();
-        return {
-          recent: lines,
-          lore: entries
-            .sort((a, b) => b.score - a.score)
-            .slice(0, 5)
-            .map((x) => x.content),
-        };
-      },
-      async generate(systemPrompt, prompt, length) {
+      async context(useChat, useBooks, query, config = {}) {
         check();
         const now = ctx();
-        if (typeof now.generateRaw !== 'function')
-          throw Error('실리태번의 generateRaw가 필요해.');
+        const rows = useChat
+          ? now.chat
+              .filter(
+                (m) =>
+                  !m.is_system && typeof m.mes === 'string' && m.mes.trim(),
+              )
+              .slice(-(config.depth ?? 14))
+          : [];
+        const lines = [];
+        let remaining = config.budget ?? 8000;
+        for (const m of rows.reverse()) {
+          const prefix = String(m.name || '').slice(0, 50) + ': ';
+          if (remaining <= prefix.length) break;
+          const message = m.mes
+            .replace(/<[^>]+>/g, '')
+            .slice(
+              -Math.min(config.perMessage ?? 340, remaining - prefix.length),
+            );
+          if (!message.trim()) continue;
+          lines.unshift(prefix + message);
+          remaining -= lines[0].length;
+        }
+        const corpus = (query + ' ' + lines.join(' ')).toLowerCase();
+        const entries = [],
+          titles = useBooks
+            ? config.bookMode === 'pick'
+              ? f.yapper.allBooks().filter((n) => config.picked?.includes(n))
+              : bookNames()
+            : [];
+        for (const title of titles) {
+          check();
+          const book = await now.loadWorldInfo(title);
+          if (!book?.entries)
+            throw Error('로어북을 읽지 못했어. 선택한 책을 확인해 줘.');
+          for (const e of Object.values(book.entries)) {
+            if (
+              !e ||
+              e.disable ||
+              e.disabled ||
+              !e.content ||
+              e.characterFilter?.names?.length ||
+              e.characterFilter?.tags?.length
+            )
+              continue;
+            const hits = (Array.isArray(e.key) ? e.key : []).filter(
+              (k) =>
+                typeof k === 'string' &&
+                k.trim() &&
+                corpus.includes(k.toLowerCase()),
+            ).length;
+            if (config.match === 'strict' && !e.constant && !hits) continue;
+            entries.push({
+              score: (e.constant ? 2 : 0) + hits * 4,
+              content: String(e.content).slice(0, config.perEntry ?? 480),
+            });
+          }
+        }
+        check();
+        const lore = [];
+        for (const e of entries.sort((a, b) => b.score - a.score)) {
+          if (lore.length >= (config.entryCount ?? 5) || !remaining) break;
+          const text = e.content.slice(0, remaining);
+          lore.push(text);
+          remaining -= text.length;
+        }
+        return { recent: lines, lore };
+      },
+      async generate(systemPrompt, prompt, length, profile = '') {
+        check();
+        const now = ctx();
         if (typeof now.isGenerating === 'function' && now.isGenerating())
           throw Error('본채팅 생성이 끝난 뒤 시도해 줘.');
+        if (profile) {
+          if (!apiProfiles(now).some((p) => p.id === profile))
+            throw Error(
+              '저장한 API 프로필을 찾을 수 없어. 야퍼 설정에서 다시 선택해 줘.',
+            );
+          const service = now.ConnectionManagerRequestService;
+          const messages = [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: prompt },
+          ];
+          const input = service.constructPrompt
+            ? service.constructPrompt(messages, profile)
+            : messages;
+          const out = await service.sendRequest(profile, input, length, {
+            stream: false,
+            extractData: true,
+          });
+          check();
+          return typeof out === 'string' ? out : out?.content;
+        }
+        if (typeof now.generateRaw !== 'function')
+          throw Error('실리태번의 generateRaw가 필요해.');
         const result = await now.generateRaw({
           prompt,
           systemPrompt,
@@ -216,6 +297,19 @@ async function open() {
         return data.image;
       },
     };
+    if (inline) {
+      const parent = document.getElementById('yapper-controls');
+      if (!parent || !parent.parentElement.open) {
+        unmountPanel();
+        return;
+      }
+      f.title = 'Yapper 설정';
+      f.style.cssText =
+        'display:block!important;width:100%!important;height:clamp(330px,66dvh,740px)!important;max-height:none!important;border:none;border-radius:10px;margin:5px 0;';
+      f.src = url.href;
+      parent.replaceChildren(f);
+      return;
+    }
     f.title = 'Yapper';
     f.src = url.href;
     f.style.cssText =
@@ -223,16 +317,33 @@ async function open() {
     document.body.append(f);
     f.focus();
   } catch (e) {
-    close();
+    if (inline) unmountPanel();
+    else frame?.remove();
+    frame = null;
     notice('열기 실패 · ' + e.message);
   } finally {
     openPending = false;
   }
 }
 function mount() {
+  const el =
+    document.querySelector('#extensions_settings') ||
+    document.querySelector('#extensions_settings2');
+  if (el && !document.getElementById('yapper-settings')) {
+    const d = document.createElement('details');
+    d.id = 'yapper-settings';
+    d.innerHTML =
+      '<summary style="font-weight:600;cursor:pointer;padding:8px 4px"><i class="fa-solid fa-paw" style="color:#1da1f2"></i> Yapper 설정</summary><div id="yapper-controls"></div><button id="yapper-open" type="button" class="menu_button" style="width:100%;margin:6px 0">Yapper 열기</button>';
+    d.ontoggle = () => {
+      if (d.open) open(true);
+      else unmountPanel();
+    };
+    d.querySelector('button').onclick = () => open();
+    el.append(d);
+  }
+
   for (const [id, selector, title] of [
     ['yapper-wand', '#extensionsMenu', 'Yapper'],
-    ['yapper-open', '#extensions_settings', 'Yapper 열기'],
   ]) {
     const el = document.querySelector(selector);
     if (!el || document.getElementById(id)) continue;
@@ -248,7 +359,7 @@ function mount() {
       '</span>';
     b.tabIndex = 0;
     b.setAttribute('role', 'button');
-    b.onclick = open;
+    b.onclick = () => open();
     b.onkeydown = (e) => {
       if (e.key === 'Enter') open();
     };
@@ -261,6 +372,10 @@ function init() {
   if (c.eventTypes.APP_READY) c.eventSource.on(c.eventTypes.APP_READY, mount);
   c.eventSource.on(c.eventTypes.CHAT_CHANGED, () => {
     if (frame && !frame.yapper.valid()) close();
+    if (panel && !panel.yapper.valid()) {
+      unmountPanel();
+      if (document.getElementById('yapper-settings')?.open) open(true);
+    }
   });
 }
 if (document.readyState === 'loading')
