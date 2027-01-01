@@ -548,6 +548,7 @@ const tabs = (names) =>
     .join('') +
   '</div>';
 function tab(i) {
+  if (mode === 'search' && !q && sub !== i) recommendations = null;
   sub = i;
   visible = 20;
   draw();
@@ -557,7 +558,7 @@ let threadParents = new Set();
 function visitTab(m) {
   if (m === mode && !isLooking()) {
     if (m === 'search') {
-      $('term').focus();
+      $('term').focus({ preventScroll: true });
       return;
     }
     scrollTo(0, 0);
@@ -599,7 +600,10 @@ function go(m, v = 0, s = 0) {
   arg = v;
   sub = s;
   visible = 20;
-  if (m === 'search') q = typeof v === 'string' ? v : '';
+  if (m === 'search') {
+    q = typeof v === 'string' ? v : '';
+    if (!q) recommendations = null;
+  }
   draw();
   scrollTo(0, 0);
   if (m === 'thread' && $('p' + arg)) {
@@ -642,6 +646,9 @@ function draw() {
   document
     .querySelector('main')
     .classList.toggle('discover', mode === 'search');
+  document
+    .querySelector('main')
+    .classList.toggle('exploring', mode === 'search' && !q);
   const user = A[me],
     isHome = mode === 'home';
   const alerts =
@@ -929,7 +936,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.7 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.8 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -982,6 +989,7 @@ function change(i, tmp = false) {
   }
   S.recent = [...new Set([me, ...S.recent])].filter((j) => j !== i).slice(0, 2);
   me = i;
+  recommendations = null;
   searchFollowed = false;
   searches.clear();
   go('home');
@@ -1428,7 +1436,7 @@ function settings(values = C) {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.7</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.8</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
  <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>

@@ -157,14 +157,22 @@ function profileHeader(i) {
   );
 }
 function profileRow(i, compact = false) {
-  const u = A[i];
+  return personRow(
+    A[i],
+    av(i, 42),
+    mode === 'search' ? 'openSaved(' + i + ')' : "go('profile'," + i + ')',
+    compact ? '' : followButton(i),
+    compact,
+  );
+}
+function personRow(u, avatar, action, followAction, compact = false) {
   return (
     '<div class="personRow ' +
     (compact ? 'compact' : '') +
     '">' +
     btn(
-      mode === 'search' ? 'openSaved(' + i + ')' : "go('profile'," + i + ')',
-      av(i, 42) +
+      action,
+      avatar +
         '<span class=personText><b>' +
         x(u.name) +
         directoryBadge(u.portrait) +
@@ -173,7 +181,7 @@ function profileRow(i, compact = false) {
         '</small></span>',
       'personLink',
     ) +
-    (compact ? '' : followButton(i)) +
+    followAction +
     (!compact && u.bio ? '<div class=personBio>' + x(u.bio) + '</div>' : '') +
     '</div>'
   );
@@ -654,8 +662,13 @@ function previewRows(term, count) {
     .join('');
 }
 function openCandidate(j) {
-  const item = candidates[j];
-  if (!item) return;
+  const i = resolveCandidate(candidates[j]);
+  if (!can(me, i)) return;
+  rememberSearch('@' + A[i].handle);
+  go('profile', i);
+}
+function resolveCandidate(item) {
+  if (!item) return -1;
   const { index, handle, name, bio, post } = item;
   let i = handleId(handle);
   if (i < 0) {
@@ -673,9 +686,7 @@ function openCandidate(j) {
       true,
     );
   }
-  if (!can(me, i)) return;
-  rememberSearch('@' + A[i].handle);
-  go('profile', i);
+  return i;
 }
 function rememberSearch(t) {
   if (!t) return;
@@ -862,7 +873,7 @@ function trendList(posts) {
               (numbered ? i + 1 + ' · ' : '') +
               x(t.category) +
               ' · 실시간 트렌드</small><b>' +
-              x(t.word.replace(/^#/, '')) +
+              x(numbered ? t.word.replace(/^#/, '') : t.word) +
               '</b>' +
               (t.count
                 ? '<span>게시물 ' +
@@ -877,7 +888,6 @@ function trendList(posts) {
           '</div>',
       )
       .join('') +
-    (!numbered ? btn('tab(1)', '더 보기', 'blue moreTrends') : '') +
     (A[me].hiddenTopics?.length
       ? btn(
           'A[me].hiddenTopics=[];save();draw()',
@@ -910,6 +920,87 @@ function editorial(match) {
     })
     .join('');
 }
+// Hold the order for this visit so tapping Follow doesn't move the next row
+// under the user's finger. Search autocomplete uses a separate candidate list.
+let recommendations = null;
+function buildRecommendations(posts) {
+  const following = new Set(A[me].following);
+  const authors = new Set(posts.map((p) => p.u));
+  const known = people().filter(
+    (i) => i !== me && can(me, i) && !following.has(i),
+  );
+  const items = known
+    .filter((i) => authors.has(i) || A[i].bio)
+    .map((i) => ({ i }));
+  directory.forEach(([name, handle, bio, post], index) => {
+    if (handleId(handle) < 0) items.push({ index, handle, name, bio, post });
+  });
+  for (const i of known) if (!authors.has(i) && !A[i].bio) items.push({ i });
+  return { owner: me, limit: 3, items };
+}
+function selectRecommendation(j, subscribe = false) {
+  if (
+    recommendations?.owner !== me ||
+    mode !== 'search' ||
+    q ||
+    sub ||
+    isLooking()
+  )
+    return;
+  const item = recommendations.items[j];
+  if (!item) return;
+  const isPreview = item.i == null;
+  const i = (item.i ??= resolveCandidate(item));
+  if (!can(me, i) || i === me) return;
+  if (subscribe) {
+    if (!A[me].following.includes(i)) follow(i);
+  } else {
+    if (isPreview) save();
+    go('profile', i);
+  }
+}
+function moreRecommendations() {
+  recommendations.limit += 6;
+  draw();
+}
+function followSuggestions(posts) {
+  if (recommendations?.owner !== me)
+    recommendations = buildRecommendations(posts);
+  const { items, limit } = recommendations;
+  const rows = [];
+  for (const [j, item] of items.entries()) {
+    const i = item.i ?? handleId(item.handle);
+    if (i >= 0 && (!can(me, i) || !active(i) || me === i)) continue;
+    if (rows.length === limit) {
+      rows.push(btn('moreRecommendations()', '더 보기', 'blue moreTrends'));
+      break;
+    }
+    const u = i >= 0 ? A[i] : { ...item, portrait: item.index };
+    rows.push(
+      personRow(
+        u,
+        i >= 0 ? av(i, 42) : portrait(item.index, 42),
+        'selectRecommendation(' + j + ')',
+        i >= 0
+          ? followButton(i)
+          : btn('selectRecommendation(' + j + ',true)', '팔로우', 'followBtn'),
+      ),
+    );
+  }
+  return rows.length
+    ? '<section class="followSuggestions"><h2 class="exploreHeading">팔로우 추천</h2>' +
+        rows.join('') +
+        '</section>'
+    : '';
+}
+function exploreFeed(posts) {
+  return (
+    trendList(posts) +
+    followSuggestions(posts) +
+    '<h2 class="exploreHeading">무슨 일이 일어나고 있나요?</h2>' +
+    (posts.length ? '' : empty('아직 표시할 게시물이 없어.'))
+  );
+}
 function renderSearch(posts) {
   const allowed = posts.filter(
     (p) => !searchFollowed || A[me].following.includes(p.u),
@@ -931,7 +1022,7 @@ function renderSearch(posts) {
     if (sub < 2)
       return {
         panel,
-        html: trendList(posts),
+        html: sub === 0 ? exploreFeed(posts) : trendList(posts),
         list: sub === 0 ? posts : [],
         useList: sub === 0,
       };
