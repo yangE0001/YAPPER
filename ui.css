@@ -838,3 +838,486 @@ button[disabled] {
   background: var(--soft);
   resize: vertical;
 }
+
+/* Profiles and account actions */
+.profileHead {
+  padding: 0 16px 10px;
+}
+.profileActions,
+.profileActions > div,
+.counts,
+.personRow,
+.bellIntro,
+.personLink,
+.storyPreview,
+.trendRow {
+  display: flex;
+  align-items: center;
+}
+.profileActions {
+  min-height: 55px;
+  justify-content: space-between;
+  gap: 6px;
+}
+.profileActions > div {
+  gap: 7px;
+}
+.profileActions > .avatar {
+  margin-top: -32px;
+  box-shadow: 0 0 0 4px var(--bg);
+}
+.profileTitle {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.22;
+  margin-top: 7px;
+}
+.handle,
+.counts button {
+  font-size: 14px;
+  color: var(--muted);
+}
+.followsYou {
+  background: var(--soft);
+  padding: 2px 6px;
+  font-size: 11px;
+  margin-left: 7px;
+  border-radius: 4px;
+}
+.bio {
+  margin-top: 11px;
+  white-space: pre-wrap;
+}
+.counts {
+  gap: 14px;
+}
+.counts button {
+  gap: 4px;
+}
+.counts b {
+  color: var(--ink);
+}
+.circleAction,
+.followBtn {
+  min-height: 34px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--muted) 36%, transparent);
+  border-radius: 999px;
+}
+.circleAction {
+  width: 34px;
+}
+.circleAction svg {
+  width: 19px;
+  height: 19px;
+}
+.circleAction.on {
+  color: var(--blue);
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, transparent);
+}
+.followBtn {
+  padding-inline: 16px;
+  font-size: 14px;
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--bg) !important;
+  border-color: transparent;
+  flex: none;
+  gap: 4px;
+}
+.followBtn.following {
+  padding-inline: 11px;
+  background: var(--bg);
+  color: var(--ink) !important;
+  border-color: color-mix(in srgb, var(--muted) 44%, transparent);
+}
+.followBtn svg {
+  height: 16px;
+  width: 16px;
+  color: var(--blue);
+  stroke-width: 2.8;
+}
+.confirmFollow {
+  text-align: center;
+  padding: 16px 24px 28px;
+}
+.confirmFollow .avatar {
+  margin: auto;
+}
+.confirmFollow h3 {
+  margin-bottom: 6px;
+}
+.confirmFollow p {
+  margin-top: 0;
+}
+.confirmFollow button {
+  display: flex;
+  width: 100%;
+  margin-top: 10px;
+  min-height: 43px;
+  font-size: 15px;
+  font-weight: bold;
+}
+.bellIntro {
+  gap: 12px;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.bellOption span {
+  flex: 1;
+}
+.bellOption svg:last-child:not(:first-child) {
+  color: var(--blue);
+}
+.socialTitle {
+  font-weight: 800;
+  font-size: 20px;
+  padding: 12px 16px 5px;
+}
+.noteRow {
+  align-items: flex-start;
+}
+.noteRow .avatar {
+  margin-bottom: 6px;
+}
+.noteIcon {
+  min-width: 34px;
+  text-align: right;
+}
+.notePreview,
+.personBio {
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notePreview {
+  color: var(--muted);
+  margin-top: 5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.personRow {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.personLink {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+}
+.personBio {
+  width: 100%;
+  padding-left: 52px;
+}
+.personText {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.personText b,
+.personText small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.personText b {
+  font-size: 16px;
+  line-height: 1.35;
+}
+.personText small {
+  font-size: 14px;
+}
+.avatar.portrait svg {
+  width: 100%;
+  height: 100%;
+}
+.meta b[role] {
+  cursor: pointer;
+}
+#drawer .counts {
+  margin-top: 6px;
+}
+#drawer .counts button {
+  min-height: 30px;
+}
+#drawer .counts b {
+  font-size: 17px;
+}
+
+/* Explore and live account search */
+.discover #topbar {
+  height: 59px;
+  gap: 9px;
+  padding: 0 13px;
+  color: var(--ink);
+  z-index: 3;
+}
+.searchField {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  padding: 0 10px;
+  gap: 7px;
+  height: 38px;
+  color: var(--muted);
+  background: var(--soft);
+  border-radius: 999px;
+}
+body:not(.dark):not(.black) .searchField {
+  background: #f1f1f1;
+}
+.searchField svg {
+  width: 19px;
+  height: 19px;
+}
+.searchField input {
+  background: transparent;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  font-size: 16px;
+  outline: 0;
+  color: var(--ink);
+  border-radius: 0;
+}
+.searchField input::-webkit-search-cancel-button {
+  display: none;
+}
+.searchField .clearSearch {
+  min-width: 22px;
+  min-height: 32px;
+}
+.searchField .clearSearch svg {
+  width: 21px;
+  height: 21px;
+}
+.searchField .clearSearch[hidden],
+.discover:not(.looking) .clearSearch,
+.discover:not(.looking) .cancelSearch,
+.looking .searchBack,
+.looking .searchExit,
+main.looking :is(#panel, #feed, #tail, #write),
+main:not(.looking) #matches {
+  display: none;
+}
+.discover.looking #topbar {
+  padding-left: 9px;
+  gap: 6px;
+}
+.looking .cancelSearch {
+  font-size: 15px;
+  min-width: 35px;
+}
+.searchFilter svg,
+.searchExit svg {
+  width: 21px;
+  height: 21px;
+}
+.looking .searchFilter:not(.on) {
+  color: var(--muted);
+}
+.looking .searchField {
+  height: 36px;
+  padding-inline: 9px;
+}
+.looking .personRow,
+.suggested {
+  border: 0;
+  padding: 15px 16px;
+}
+.suggested {
+  width: 100%;
+}
+#matches {
+  padding-top: 4px;
+}
+.searchSubmit {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.recentHead {
+  font-size: 18px;
+  padding: 14px 16px 5px;
+}
+.recentHead button {
+  font-size: 13px;
+  min-height: 30px;
+}
+.recentItem {
+  padding: 3px 16px;
+}
+.recentItem button:first-child {
+  gap: 15px;
+  text-align: left;
+}
+.recentItem svg {
+  width: 18px;
+  color: var(--muted);
+}
+.discover .tabs button {
+  position: relative;
+  font-size: 15px;
+  min-width: 0;
+  white-space: nowrap;
+  gap: 4px;
+}
+.discover .tabs button.selected {
+  border: none;
+  color: var(--ink);
+}
+.discover .tabs button.selected::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+.discoveryTabs:not(.resultsTabs) button:nth-child(2) {
+  flex: 1.65;
+}
+.discoveryTabs svg {
+  width: 18px;
+  height: 18px;
+}
+.trendHeading {
+  margin: 0;
+  padding: 16px 14px 7px;
+  font-size: 20px;
+  letter-spacing: -0.45px;
+}
+.trendRow {
+  align-items: flex-start;
+  padding: 16px 13px 17px;
+  gap: 10px;
+}
+.trendBody {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  justify-content: stretch;
+  text-align: left;
+  line-height: 1.35;
+}
+.trendBody small {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.28px;
+}
+.trendBody b {
+  font-size: 17px;
+  letter-spacing: -0.22px;
+}
+.trendBody span {
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.trendMore {
+  color: var(--muted);
+  min-width: 36px;
+  align-self: flex-start;
+  margin: -9px -8px 0 0;
+}
+.trendMore svg {
+  width: 16px;
+  transform: rotate(90deg);
+}
+.moreTrends {
+  border-bottom: 1px solid var(--line);
+  width: 100%;
+  justify-content: flex-start;
+  padding: 12px 14px;
+}
+.storyPreview {
+  align-items: flex-start;
+  gap: 11px;
+  text-align: left;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  padding: 14px;
+}
+.storyPreview .text {
+  font-size: 15px;
+}
+.trendRow:active,
+.personLink:active,
+.storyPreview:active {
+  background: var(--soft);
+}
+.discover #bottom {
+  color: var(--ink);
+}
+@media (max-width: 355px) {
+  .profileHead {
+    padding-inline: 11px;
+  }
+  .profileActions > div {
+    gap: 4px;
+  }
+  .profileActions .avatar {
+    width: 60px;
+    height: 60px;
+  }
+  .discover .tabs button {
+    font-size: 13px;
+  }
+  .discoveryTabs svg {
+    width: 14px;
+  }
+  .personRow {
+    padding-inline: 11px;
+  }
+  .personRow .followBtn {
+    padding-inline: 10px;
+  }
+  .discover #topbar {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+}
+
+.personLink:hover,
+.storyPreview:hover,
+.trendBody:hover {
+  color: var(--ink);
+}
+.discover #write svg {
+  width: 24px;
+  height: 24px;
+}
+.discover .searchFilter.on {
+  color: var(--blue);
+}
+.discover .searchField input {
+  background: transparent;
+}
+.discover .searchField:focus-within {
+  box-shadow: 0 0 0 1px var(--line);
+}
+.discover .trendRow .trendBody {
+  gap: 6px;
+}
+
+.directoryBadge {
+  color: var(--blue);
+  width: 1em;
+  height: 1em;
+  margin-left: 4px;
+  vertical-align: -0.14em;
+}

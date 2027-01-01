@@ -176,6 +176,7 @@ function connect() {
 function av(i, z = 44) {
   let u = A[i],
     src = secretProfiles[i]?.src;
+  if (u.portrait != null && !src) return portrait(u.portrait, z);
   return (
     '<span class=avatar style="--tone:' +
     u.color +
@@ -224,6 +225,7 @@ function add(
   auto = false,
   stamp = Date.now(),
   prompt = '',
+  historical = false,
 ) {
   const p = {
     u,
@@ -240,6 +242,12 @@ function add(
     shares: [],
   };
   P.unshift(p);
+  if (!historical && k !== 1) {
+    A.forEach((acct, i) => {
+      if (acct.bells?.includes(u) && acct.following.includes(u))
+        notify(i, u, '새 게시물을 올렸어', p.id);
+    });
+  }
   if (k && find(ref))
     notify(find(ref).u, u, k === 1 ? '답글을 남겼어' : '글을 인용했어', p.id);
   return p;
@@ -258,14 +266,10 @@ function reaction(id, key, u = me, auto = false) {
       document.querySelector('#p' + id + ' .heartbtn')?.classList.add('heart');
   }
 }
-function follow(i, u = me, silent = false) {
-  if (u === i || !can(u, i)) return;
-  flip(A[u].following, i);
-  if (has(A[u].following, i)) notify(i, u, '팔로우했어');
-  save();
-  if (!silent) draw();
-}
 function block(i) {
+  dismissAll();
+  unsubscribe(me, i);
+  unsubscribe(i, me);
   if (i === me) return;
   flip(A[me].blocked, i);
   for (let [a, b] of [
@@ -427,8 +431,11 @@ function card(p) {
     r = linked.filter((j) => j.k === 1).length,
     quotes = linked.length - r;
   const meta =
-    '<div class=meta><b>' +
+    '<div class=meta><b role="button" tabindex="0" onclick="go(\'profile\',' +
+    u +
+    ')" onkeydown="if(event.key===\'Enter\')this.click()">' +
     x(A[u].name) +
+    directoryBadge(A[u].portrait) +
     '</b><small>@' +
     x(A[u].handle) +
     '</small><small>· ' +
@@ -437,7 +444,7 @@ function card(p) {
     '</small></div>';
   const text = x(p.t).replace(
     /([#@][\p{L}\p{N}_]+)/gu,
-    '<a onclick="event.stopPropagation();searchFor(this.textContent)">$1</a>',
+    '<a onclick="event.stopPropagation();openTag(this.textContent)">$1</a>',
   );
   return (
     '<article id="p' +
@@ -508,7 +515,13 @@ function tab(i) {
 }
 function go(m, v = 0, s = 0) {
   dismissAll();
-  backstack.push([mode, arg, sub, q, visible, scrollY]);
+  const pendingSearch =
+    isLooking() && m === 'profile'
+      ? { text: $('term').value, scroll: scrollY }
+      : null;
+  const priorY = isLooking() ? searchY : scrollY;
+  leaveSearch();
+  backstack.push([mode, arg, sub, q, visible, priorY, pendingSearch]);
   if (backstack.length > 50) backstack.shift();
   mode = m;
   arg = v;
@@ -519,17 +532,28 @@ function go(m, v = 0, s = 0) {
   scrollTo(0, 0);
 }
 function back() {
+  if (isLooking()) return cancelSearch();
   if (!backstack.length) return exit();
-  let y;
-  [mode, arg, sub, q, visible, y] = backstack.pop();
+  let y, pendingSearch;
+  [mode, arg, sub, q, visible, y, pendingSearch] = backstack.pop();
   draw();
   scrollTo(0, y);
+  if (pendingSearch && mode === 'search') {
+    $('term').value = pendingSearch.text;
+    startSearch();
+    searchY = y;
+    scrollTo(0, pendingSearch.scroll);
+  }
 }
 function exit() {
   save();
   host.close();
 }
 function draw() {
+  if (isLooking()) return;
+  document
+    .querySelector('main')
+    .classList.toggle('discover', mode === 'search');
   let user = A[me],
     isHome = mode === 'home',
     dmUnread = S.dm.filter(
@@ -542,14 +566,16 @@ function draw() {
       .forEach((d) => (d.read = true));
   if (['alerts', 'dm'].includes(mode)) save();
   $('topbar').innerHTML =
-    (isHome
-      ? btn('drawerOpen()', av(me, 34), '', '계정 메뉴')
-      : btn('back()', ic(21), '', '뒤로')) +
-    btn("go('home')", logo(0), 'logo', '홈') +
-    '<div class=row>' +
-    btn('settings()', ic(13, C.on), '', '설정') +
-    btn('exit()', ic(17), '', '야퍼 닫기') +
-    '</div>';
+    mode === 'search'
+      ? searchBar()
+      : (isHome
+          ? btn('drawerOpen()', av(me, 34), '', '계정 메뉴')
+          : btn('back()', ic(21), '', '뒤로')) +
+        btn("go('home')", logo(0), 'logo', '홈') +
+        '<div class=row>' +
+        btn('settings()', ic(13, C.on), '', '설정') +
+        btn('exit()', ic(17), '', '야퍼 닫기') +
+        '</div>';
   $('bottom').innerHTML = ['home', 'search', 'alerts', 'inbox']
     .map((m, i) => {
       let n = [0, 0, unread(me), dmUnread][i];
@@ -561,7 +587,7 @@ function draw() {
       );
     })
     .join('');
-  $('write').innerHTML = ic(11);
+  $('write').innerHTML = ic(mode === 'search' ? 18 : 11);
   $('write').onclick = () => edit();
   $('write').hidden = mode === 'dm';
   let list = P.filter((p) => viewable(p)),
@@ -610,37 +636,7 @@ function draw() {
           '<p>생성 시 선택한 API 사용량이 발생해.<br>채팅·로어북 참조는 설정에서 켤 수 있어.</p>',
       );
   } else if (mode === 'profile') {
-    let u = A[arg];
-    panel =
-      '<div class=banner></div><div class=pad><div class=row>' +
-      av(arg, 56) +
-      (me !== arg
-        ? '<div class=row>' +
-          (can(me, arg)
-            ? btn("go('dm'," + arg + ')', ic(3)) +
-              btn(
-                'follow(' + arg + ')',
-                has(user.following, arg) ? '팔로잉' : '팔로우',
-                'pill',
-              )
-            : '') +
-          btn(
-            'block(' + arg + ')',
-            has(user.blocked, arg) ? '차단 해제' : '차단',
-            'pill',
-          ) +
-          '</div>'
-        : btn('choose(false)', '계정 변경', 'pill')) +
-      '</div><h3>' +
-      accountName(arg) +
-      '</h3>' +
-      x(u.bio) +
-      '<br><small>' +
-      u.following.length +
-      ' 팔로우 중　' +
-      A.filter((a) => has(a.following, arg)).length +
-      ' 팔로워</small></div>' +
-      tabs(['게시물', '답글', '미디어', '마음']);
+    panel = profileHeader(arg);
     list = list.filter((p) =>
       sub === 3
         ? has(p.likes, arg)
@@ -652,6 +648,19 @@ function draw() {
               (p.u === arg && p.k === 2) ||
               has(p.shares, arg),
     );
+  } else if (mode === 'connections') {
+    useList = false;
+    panel =
+      '<div class="socialTitle">' +
+      x(A[arg].name) +
+      '</div>' +
+      tabs(['팔로잉', '팔로워']);
+    html =
+      (sub ? followersOf(arg) : A[arg].following)
+        .filter((i) => can(me, i))
+        .map((i) => profileRow(i))
+        .join('') ||
+      empty(sub ? '아직 팔로워가 없어.' : '아직 팔로우한 계정이 없어.');
   } else if (mode === 'book') {
     panel = '<div class=info>내 북마크</div>';
     list = list.filter((p) => has(p.saved, me));
@@ -666,83 +675,21 @@ function draw() {
     );
     if (viewable(p)) list.unshift(p);
   } else if (mode === 'search') {
-    panel =
-      '<form class="row box" onsubmit="event.preventDefault();searchFor($(\'term\').value)"><input id=term type=search placeholder="야퍼 검색" value="' +
-      x(q) +
-      '">' +
-      btn("searchFor($('term').value)", ic(1), 'blue', '검색') +
-      '</form>';
-    if (!q) {
-      panel += tabs(['탐색', '실시간 트렌드', '뉴스', '스포츠']);
-      let counts = new Map();
-      for (let p of list)
-        for (let w of new Set(
-          p.t.match(/#[\p{L}\p{N}_]+|[가-힣A-Za-z]{2,}/gu) || [],
-        ))
-          counts.set(w, (counts.get(w) || 0) + 1);
-      if (!sub || sub === 1) {
-        let trends = [...counts]
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, sub ? 16 : 5);
-        html = trends
-          .map(
-            ([w, c]) =>
-              '<div class=box onclick="searchFor(this.querySelector(\'b\').textContent)"><small>야퍼에서 트렌드 중</small><br><b>' +
-              x(w) +
-              '</b><br><small>게시물 ' +
-              c +
-              '개</small></div>',
-          )
-          .join('');
-        if (sub) useList = false;
-      } else
-        list = list.filter((p) =>
-          sub === 2
-            ? /뉴스|속보|보도|일보|news/i.test(p.t + A[p.u].name)
-            : /스포츠|경기|축구|야구|선수|대회/.test(p.t),
-        );
-    } else {
-      panel += tabs(['인기', '최신', '사용자', '미디어']);
-      const match = (t) =>
-        t.toLowerCase().includes(q.toLowerCase().replace(/^[@#]/, ''));
-      list = list.filter((p) =>
-        match(p.t + ' ' + A[p.u].name + ' ' + A[p.u].handle),
-      );
-      if (!sub)
-        list.sort(
-          (a, b) =>
-            b.likes.length + b.shares.length - a.likes.length - a.shares.length,
-        );
-      if (sub === 2) {
-        useList = false;
-        html = A.map((u, i) =>
-          can(me, i) && match(u.name + ' ' + u.handle + ' ' + u.bio)
-            ? account(i)
-            : '',
-        ).join('');
-      }
-      if (sub === 3) list = list.filter((p) => p.imgs.length);
-    }
+    ({ panel, html, list, useList } = renderSearch(list));
   } else if (mode === 'alerts') {
     useList = false;
-    panel = '<div class=info>알림</div>';
-    html = user.notes
-      .filter((n) => can(me, n.by))
-      .map((n) =>
-        btn(
-          n.id < 0 ? "go('profile'," + n.by + ')' : "go('thread'," + n.id + ')',
-          av(n.by, 36) +
-            '<div class=content><b>' +
-            x(A[n.by].name) +
-            '</b> 님이 ' +
-            n.text +
-            ' · ' +
-            time(n.time) +
-            '</div>',
-          'acct',
-        ),
-      )
-      .join('');
+    panel =
+      '<div class=socialTitle>알림</div>' +
+      tabs(['전체', '새 게시물', '팔로우']);
+    html =
+      user.notes
+        .filter(
+          (n) =>
+            can(me, n.by) &&
+            (!sub || (sub === 1 ? n.text.includes('새 게시물') : n.id < 0)),
+        )
+        .map(alertRow)
+        .join('') || empty('아직 알림이 없어.');
   } else if (mode === 'inbox') {
     useList = false;
     panel = '<div class=info>쪽지 · 야퍼 안에서만 주고받아.</div>';
@@ -807,9 +754,6 @@ function showNew() {
   scrollTo(0, 0);
   draw();
 }
-function searchFor(t) {
-  go('search', t.trim().slice(0, 100));
-}
 function nextPage() {
   visible += 20;
   draw();
@@ -821,6 +765,7 @@ addEventListener(
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
       if (
+        isLooking() ||
         scrollY < 40 ||
         document.hidden ||
         document.querySelector('dialog[open]') ||
@@ -861,11 +806,9 @@ function drawerOpen() {
     x(u.name) +
     '</b><span class=muted>@' +
     x(u.handle) +
-    '</span><div style="margin-top:12px">' +
-    u.following.length +
-    ' 팔로우 중　' +
-    A.filter((j) => has(j.following, me)).length +
-    ' 팔로워</div><div class=menu>' +
+    '</span>' +
+    counts(me) +
+    '<div class=menu>' +
     option("go('profile',me)", 4, '프로필') +
     option('choose(false)', 15, '계정 전환') +
     option("go('book')", 8, '북마크') +
@@ -873,7 +816,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.4 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.5 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -926,6 +869,8 @@ function change(i, tmp = false) {
   }
   S.recent = [...new Set([me, ...S.recent])].filter((j) => j !== i).slice(0, 2);
   me = i;
+  searchFollowed = false;
+  searches.clear();
   go('home');
   backstack = [];
   save();
@@ -1356,7 +1301,7 @@ function settings(values = C) {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.4</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.5</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
  <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>
@@ -1874,6 +1819,7 @@ async function loadBatch(older = false, auto = false) {
         true,
         stamp,
         C.image !== 'off' ? str(row.photo, 500) : '',
+        older,
       );
       total++;
     }
@@ -2052,6 +1998,7 @@ async function photoAI(id, auto = false) {
 }
 function watchPhotos() {
   if (
+    isLooking() ||
     C.image !== 'auto' ||
     photoPaused ||
     photoBusy ||
@@ -2141,6 +2088,7 @@ async function start() {
   if (!P.length && C.on && has(C.what, 0)) loadBatch(false, true);
   setInterval(() => {
     if (
+      isLooking() ||
       !host.valid() ||
       document.hidden ||
       document.querySelector('dialog[open]')
