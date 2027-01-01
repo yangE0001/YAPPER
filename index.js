@@ -1,6 +1,7 @@
 // SillyTavern extension entry. All UI lives in a separate, same-origin document.
 const ctx = () => window.SillyTavern.getContext();
 const url = new URL('./feed.html', import.meta.url);
+url.searchParams.set('v', '0.1.0-beta.3');
 let frame,
   openPending = false;
 const stModule = (name) => import('/scripts/' + name + '.js').catch(() => ({}));
@@ -52,13 +53,13 @@ function mainLabel(c) {
 }
 async function open(inline = false) {
   if (frame || openPending || (inline && panel)) return;
-  if (!inline) unmountPanel();
   openPending = true;
   try {
     const [persona, wi, user] = await modules,
       c = ctx();
     if (!inline && !current(c))
       return notice('먼저 캐릭터나 그룹 채팅을 열어 줘.');
+    if (!inline) unmountPanel();
     const identity = chat(c),
       handle = user.getCurrentUserHandle?.() || 'local',
       p = c.powerUserSettings || {};
@@ -142,7 +143,7 @@ async function open(inline = false) {
       defaultMode: !current(c),
       title: current(c)
         ? String(c.name2 || group?.name || '현재 채팅') + ' · ' + current(c)
-        : '새 채팅 기본값',
+        : '공통 설정 · 모든 채팅에 저장',
       connections: () => ({
         main: mainLabel(ctx()),
         profiles: apiProfiles(ctx()),

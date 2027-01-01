@@ -824,3 +824,6 @@ button[disabled] {
 #autoForm input[type='text'] {
   font-size: 14px;
 }
+#autoForm [hidden] {
+  display: none;
+}

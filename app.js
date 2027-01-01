@@ -873,7 +873,7 @@ function drawerOpen() {
     option('dismissAll();automatic(true)', 11, '랜덤 활동 1회') +
     option('change(defaultUser)', 0, '현재 페르소나로 돌아가기') +
     option('exit()', 17, '실리태번으로') +
-    '</div><div class=info>Yapper 0.1.0-beta.2 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
+    '</div><div class=info>Yapper 0.1.0-beta.3 · 이 브라우저에 저장<br>야퍼에서 계정을 바꿔도 본채팅은 그대로야.</div><div class=row style="margin-top:auto">' +
     btn('theme()', ic(12), '', '테마 변경') +
     btn("dismiss('drawer')", '닫기', 'blue') +
     '</div>';
@@ -881,6 +881,7 @@ function drawerOpen() {
 }
 function theme() {
   C.theme = { dark: 'black', black: '', light: 'dark' }[C.theme || 'light'];
+  S.theme = C.theme;
   document.body.className = C.theme;
   save();
 }
@@ -1045,8 +1046,122 @@ const rangeFields = {
   budget: [200, 60000, 8000],
 };
 const defaultsKey = 'yapper.b2.defaults.' + host?.handle;
-function extraDefaults() {
+// Separate records prevent feed autosaves from rolling back settings.
+// A new shared revision supersedes earlier overrides without rewriting chats.
+const sharedKey = 'settings/shared/' + host?.handle,
+  localKey = 'settings/chat/' + host?.id;
+let shared,
+  local,
+  legacyPreset,
+  channel,
+  dirty = false,
+  saving = false;
+function settingsTransaction(change) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('chats', change ? 'readwrite' : 'readonly'),
+      store = tx.objectStore('chats'),
+      common = store.get(sharedKey),
+      own = store.get(localKey);
+    let nextShared, nextLocal, error;
+    own.onsuccess = () => {
+      nextShared = common.result;
+      nextLocal = own.result;
+      if (!change) return;
+      if (
+        !host.valid() ||
+        nextShared?.rev !== shared?.rev ||
+        nextLocal?.rev !== local?.rev
+      ) {
+        error = '채팅이나 설정이 바뀌었어. 최신 설정을 다시 불러와 줘.';
+        tx.abort();
+        return;
+      }
+      const { who, theme, ...data } = change.values;
+      if (change.all) {
+        nextShared = { rev: (shared?.rev || 0) + 1, data };
+        store.put(nextShared, sharedKey);
+      }
+      if (!host.defaultMode) {
+        nextLocal = {
+          rev: (local?.rev || 0) + 1,
+          base: nextShared?.rev,
+          accounts: who.map((i) => A[i].key),
+          data: change.all ? null : data,
+        };
+        store.put(nextLocal, localKey);
+      }
+    };
+    tx.oncomplete = () => resolve({ shared: nextShared, local: nextLocal });
+    tx.onabort = () =>
+      reject(Error(error || '설정 저장소 오류 · 기기 여유 공간을 확인해 줘.'));
+  });
+}
+function useSettings(records) {
+  shared = records.shared;
+  local = records.local;
+  const override = local?.base === shared?.rev && local?.data;
+  const values = override || shared?.data || S.config || legacyPreset;
+  const who = local
+    ? local.accounts
+        .map((key) => A.findIndex((u) => u.key === key))
+        .filter((i) => i >= 0)
+    : (S.config?.who ?? cast);
+  C = {
+    ...initialConfig(),
+    ...values,
+    who,
+    theme: S.theme ?? S.config?.theme ?? '',
+  };
+}
+async function refreshSettings(force = false) {
+  const records = await settingsTransaction();
+  if (!host.valid() || saving) return;
+  if (
+    !force &&
+    records.shared?.rev === shared?.rev &&
+    records.local?.rev === local?.rev
+  )
+    return;
+  const editing = $('autoForm').open && dirty && !force;
+  useSettings(records);
+  autoAt = Date.now();
+  if (editing) {
+    $('autoForm').querySelector('.primary').disabled = true;
+    $('reloadSettings').hidden = false;
+    tell(
+      '다른 탭에서 설정을 저장했어. 최신 설정을 불러오면 작성 중인 변경은 사라져.',
+    );
+  } else if ($('autoForm').open) settings();
+  if (!host.inline && !document.querySelector('dialog[open]')) draw();
+}
+function loadPreset() {
+  settings({
+    ...C,
+    ...(shared?.data || legacyPreset),
+    who: C.who,
+    theme: C.theme,
+  });
+  dirty = true;
+  tell('공통 설정을 불러왔어. 내용을 확인하고 저장해 줘.');
+}
+function initialConfig() {
   return {
+    on: false,
+    scroll: true,
+    minutes: 5,
+    limit: 30,
+    photoLimit: 5,
+    npc: true,
+    world: 50,
+    focus: 15,
+    chat: false,
+    lore: false,
+    lang: '한국어',
+    image: 'off',
+    model: host.model || '',
+    theme: '',
+    who: cast,
+    what: [0, 1, 2, 3, 4],
     profile: '',
     match: 'rank',
     bookMode: 'linked',
@@ -1056,7 +1171,7 @@ function extraDefaults() {
     ),
   };
 }
-function numeric(id, label) {
+function numeric(id, label, values) {
   const [min, max, d] = rangeFields[id];
   return (
     '<label class=row>' +
@@ -1068,7 +1183,7 @@ function numeric(id, label) {
     '" max="' +
     max +
     '" value="' +
-    (C[id] ?? d) +
+    (values[id] ?? d) +
     '"></label>'
   );
 }
@@ -1124,17 +1239,17 @@ async function testAPI() {
     updateUsage();
   }
 }
-function updateUsage() {
+function updateUsage(values = C) {
   const u = usage();
   $('used').textContent =
     '오늘 사용량　텍스트 ' +
     u.text +
     ' / ' +
-    C.limit +
+    values.limit +
     '　사진 ' +
     u.photo +
     ' / ' +
-    C.photoLimit;
+    values.photoLimit;
 }
 function readContextForm() {
   const data = {
@@ -1157,6 +1272,7 @@ function readContextForm() {
   return data;
 }
 function toggleContext() {
+  $('sharedHint').hidden = !host.defaultMode && $('scope').value !== 'all';
   $('chatOptions').hidden = !$('chat').checked;
   $('loreOptions').hidden = !$('lore').checked;
   $('books').hidden = $('bookMode').value !== 'pick';
@@ -1184,7 +1300,8 @@ async function preview() {
     box.textContent = '미리보기를 만들지 못했어. 선택한 책과 숫자를 확인해 줘.';
   }
 }
-function settings() {
+function settings(values = C) {
+  dirty = false;
   dismissAll();
   const choices = people().filter((i) => A[i].type !== 'npc'),
     all = host.allBooks(),
@@ -1195,7 +1312,7 @@ function settings() {
         '<label class=book><input type=checkbox value="' +
         x(n) +
         '" ' +
-        (C.picked.includes(n) ? 'checked' : '') +
+        (values.picked.includes(n) ? 'checked' : '') +
         '><span>' +
         x(n) +
         (linked.includes(n) ? ' · 연결됨' : '') +
@@ -1203,38 +1320,46 @@ function settings() {
     )
     .join('');
   $('autoForm').innerHTML =
-    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.2</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
+    `<header>${host.inline ? '<b>Yapper <small>0.1.0-beta.3</small></b>' : btn("dismiss('autoForm')", '닫기') + '<b>야퍼 설정</b>'}<button class=primary onclick="applySettings()">저장</button></header>
  <div id=feedback role=status></div><div class=pad>
  <div class="scope muted">${x(host.title)}</div>
+ <button hidden id=reloadSettings class=blue onclick="refreshSettings(true)">최신 설정 불러오기</button>
+ ${
+   host.defaultMode
+     ? ''
+     : `<label class=row>저장 범위<select id=scope aria-label="저장 범위"><option value=local>이 채팅만</option><option value=all>모든 채팅</option></select></label>
+ ${shared || legacyPreset ? btn('loadPreset()', '공통 설정 불러오기', 'blue') : ''}`
+ }
+ <div id=sharedHint class=muted>기존 채팅과 새 채팅의 API, 참조 범위, 자동 생성 설정을 함께 바꿔. 활동 계정과 테마는 채팅별로 유지돼.</div>
  <div id=used class=muted></div>
  <details open><summary>텍스트 API</summary>
- <select aria-label="텍스트 연결" id=profile>${apiOptions(C.profile)}</select>
+ <select aria-label="텍스트 연결" id=profile>${apiOptions(values.profile)}</select>
  <div class=muted>메인 연결 또는 실리태번 연결 관리자에 저장된 프로필을 사용해. API 키는 실리태번에서 관리해.</div>
  <div class=row><button class="pill blue" onclick="refreshAPI()">목록 갱신</button><button id=testButton class="pill blue" onclick="testAPI()">연결 테스트</button></div>
  <div class=muted id=testStatus>테스트는 채팅 없이 텍스트 1회를 요청해. 요금이 발생할 수 있어.</div>
  </details>
  <details open><summary>채팅과 로어북</summary>
- ${check('chat', '최근 채팅 참조', C.chat)}
- <div id=chatOptions>${numeric('depth', '최근 메시지 수') + numeric('perMessage', '메시지당 최대 글자 수')}<div class=muted>시스템 메시지는 빼고 각 메시지의 끝부분부터 가져와.</div></div>
- ${check('lore', '로어북 참조', C.lore)}
+ ${check('chat', '최근 채팅 참조', values.chat)}
+ <div id=chatOptions>${numeric('depth', '최근 메시지 수', values) + numeric('perMessage', '메시지당 최대 글자 수', values)}<div class=muted>시스템 메시지는 빼고 각 메시지의 끝부분부터 가져와.</div></div>
+ ${check('lore', '로어북 참조', values.lore)}
  <div id=loreOptions>
  <select id=bookMode aria-label="로어북 범위"><option value=linked>현재 연결된 책 자동 선택</option><option value=pick>사용할 책 직접 선택</option></select>
  <div id=linked class=muted>${x(linked.join(' · ') || '연결된 로어북 없음')}</div>
  <div id=books class=crop>${bookList || '<small>사용 가능한 책이 없어.</small>'}</div>
  <select id=match aria-label="항목 선택 방식"><option value=rank>관련도순 · 부족하면 다른 항목 포함</option><option value=strict>키워드 일치 또는 상시 항목만</option></select>
- ${numeric('entryCount', '최대 항목 수') + numeric('perEntry', '항목당 최대 글자 수')}
+ ${numeric('entryCount', '최대 항목 수', values) + numeric('perEntry', '항목당 최대 글자 수', values)}
  </div>
- ${numeric('budget', '참조 본문 총 글자 수')}
+ ${numeric('budget', '참조 본문 총 글자 수', values)}
  <div class=muted>최근 채팅을 먼저 채우고 남은 만큼 로어북을 넣어. 작성자 설정과 야퍼 글은 별도야. 활성화한 내용은 선택한 API에 전송돼.</div>
  <button class=blue onclick="preview()">참조 미리보기 · API 호출 없음</button>
  <div class=muted>실제 생성 때는 글 주제에 따라 선택 항목이 달라질 수 있어.</div><div id=preview></div>
  </details>
  <details><summary>자동 생성과 호출 한도</summary>
- ${check('on', '자동 생성', C.on) + check('scroll', '스크롤로 이전 글 생성', C.scroll) + check('npc', 'NPC와 일상 글 생성', C.npc)}
- <label class=row>실행 간격 (분)<input id=minutes type=number min=1 max=120 value="${C.minutes}"></label>
- <label class=row>하루 텍스트 한도<input id=limit type=number min=0 max=300 value="${C.limit}"></label>
- <div ${host.defaultMode ? 'hidden' : ''}><h3>자동 활동 계정</h3><div class=crop>${choices.map((i) => check('who' + i, x(A[i].name) + ' · ' + (A[i].type === 'persona' ? '페르소나' : '캐릭터'), has(C.who, i))).join('')}</div></div>
- <h3>자동 활동 종류</h3>${[...labels, '재게시', '마음', '팔로우 / 취소', '쪽지 발송'].map((s, i) => check('what' + i, s, has(C.what, i))).join('')}
+ ${check('on', '자동 생성', values.on) + check('scroll', '스크롤로 이전 글 생성', values.scroll) + check('npc', 'NPC와 일상 글 생성', values.npc)}
+ <label class=row>실행 간격 (분)<input id=minutes type=number min=1 max=120 value="${values.minutes}"></label>
+ <label class=row>하루 텍스트 한도<input id=limit type=number min=0 max=300 value="${values.limit}"></label>
+ <div ${host.defaultMode ? 'hidden' : ''}><h3>자동 활동 계정</h3><div class=crop>${choices.map((i) => check('who' + i, x(A[i].name) + ' · ' + (A[i].type === 'persona' ? '페르소나' : '캐릭터'), has(values.who, i))).join('')}</div></div>
+ <h3>자동 활동 종류</h3>${[...labels, '재게시', '마음', '팔로우 / 취소', '쪽지 발송'].map((s, i) => check('what' + i, s, has(values.what, i))).join('')}
  <div class=muted>피드를 열었을 때만 자동으로 활동해. 하루 사용량은 같은 브라우저의 실리태번 사용자 기준이야.</div></details>
  <details><summary>세계관과 언어</summary>
  ${[
@@ -1248,32 +1373,36 @@ function settings() {
        '<input id=' +
        k +
        ' type=range min=0 max=100 step=5 value="' +
-       C[k] +
+       values[k] +
        '" oninput="this.nextSibling.textContent=this.value+\'%\'"><span>' +
-       C[k] +
+       values[k] +
        '%</span></label>',
    )
    .join('')}
  <label class=row>출력 언어<select id=lang><option>한국어</option><option>English</option></select></label></details>
  <details><summary>이미지 · Vertex AI</summary>
  <label class=row>이미지 생성<select id=image><option value=off>끔</option><option value=click>클릭할 때</option><option value=auto>화면에 보일 때</option></select></label>
- <input id=model type=text aria-label="Imagen 모델 ID" placeholder="Vertex Imagen 모델 ID" value="${x(C.model)}">
- <label class=row>하루 이미지 한도<input type=number min=0 max=100 id=photoLimit value="${C.photoLimit}"></label>
+ <input id=model type=text aria-label="Imagen 모델 ID" placeholder="Vertex Imagen 모델 ID" value="${x(values.model)}">
+ <label class=row>하루 이미지 한도<input type=number min=0 max=100 id=photoLimit value="${values.photoLimit}"></label>
  <div class=muted>실리태번 Vertex 인증과 Imagen 모델이 필요해. 직접 첨부한 사진은 전송하지 않아.</div></details>
- ${host.defaultMode ? '<p class=muted>야퍼를 처음 열 채팅에 적용돼. 자동 활동 계정은 채팅에서 선택해.</p>' : '<details><summary>저장 공간</summary><div class=muted>이 브라우저에 채팅별로 저장돼. 사이트 데이터를 지우면 함께 사라져.</div>' + btn('exportData()', '게시글 텍스트 내보내기', 'blue') + '</details>'}
+ ${host.defaultMode ? '<p class=muted>자동 활동 계정은 각 채팅에서 선택해.</p>' : '<details><summary>저장 공간</summary><div class=muted>이 브라우저에 채팅별로 저장돼. 사이트 데이터를 지우면 함께 사라져.</div>' + btn('exportData()', '게시글 텍스트 내보내기', 'blue') + '</details>'}
  </div>`;
-  for (const k of ['lang', 'image', 'match', 'bookMode']) $(k).value = C[k];
+  for (const k of ['lang', 'image', 'match', 'bookMode'])
+    $(k).value = values[k];
   $('autoForm').oninput = () => {
-    $('feedback').textContent = '';
+    dirty = true;
+    if ($('reloadSettings').hidden) $('feedback').textContent = '';
     toggleContext();
   };
-  updateUsage();
+  updateUsage(values);
   toggleContext();
   if (host.inline) $('autoForm').setAttribute('open', '');
   else pop('autoForm');
 }
 async function applySettings() {
-  if (!host.valid()) return;
+  if (!host.valid()) return tell('채팅이 바뀌었어. 설정을 다시 열어 줘.');
+  if (saving || !$('reloadSettings').hidden) return;
+  const all = host.defaultMode || $('scope').value === 'all';
   if (busy) return tell('현재 생성이 끝나면 저장해 줘.');
   let fields;
   try {
@@ -1288,8 +1417,8 @@ async function applySettings() {
     !host.connections().profiles.some((p) => p.id === $('profile').value)
   )
     return tell('사용할 수 있는 연결을 선택해 줘.');
-  if (host.defaultMode && $('on').checked && !$('npc').checked)
-    return tell('새 채팅 기본값에서 자동 생성을 쓰려면 NPC도 켜 줘.');
+  if (all && $('on').checked && !$('npc').checked)
+    return tell('모든 채팅에서 자동 생성을 쓰려면 NPC도 켜 줘.');
   Object.assign(fields, { profile: $('profile').value });
   const val = (k) => $(k).checked,
     num = (k) =>
@@ -1308,36 +1437,49 @@ async function applySettings() {
   if (val('on') && ![0, 1, 2, 3, 4, 5, 6].some((i) => val('what' + i)))
     return tell('자동으로 할 활동을 하나 이상 선택해 줘.');
   const prior = C.on;
-  Object.assign(C, fields);
-  for (let k of ['on', 'scroll', 'npc', 'chat', 'lore']) C[k] = val(k);
+  const next = { ...C, ...fields };
+  for (let k of ['on', 'scroll', 'npc', 'chat', 'lore']) next[k] = val(k);
   for (let k of ['world', 'focus', 'limit', 'photoLimit', 'minutes'])
-    C[k] = num(k);
-  C.who = people().filter((i) => A[i].type !== 'npc' && val('who' + i));
-  C.what = [0, 1, 2, 3, 4, 5, 6].filter((i) => val('what' + i));
-  C.model = $('model').value.trim();
-  C.lang = $('lang').value;
-  C.image = $('image').value;
+    next[k] = num(k);
+  next.who = people().filter((i) => A[i].type !== 'npc' && val('who' + i));
+  next.what = [0, 1, 2, 3, 4, 5, 6].filter((i) => val('what' + i));
+  next.model = $('model').value.trim();
+  next.lang = $('lang').value;
+  next.image = $('image').value;
+  saving = true;
+  try {
+    const records = await settingsTransaction({ values: next, all });
+    if (!host.valid()) return;
+    useSettings(records);
+    channel?.postMessage(all ? sharedKey : localKey);
+    dirty = false;
+  } catch (e) {
+    $('reloadSettings').hidden = false;
+    return tell(e.message);
+  } finally {
+    saving = false;
+  }
   stopAuto = false;
   photoPaused = false;
   autoAt = Date.now();
-  if (host.defaultMode) {
-    const { who, theme, ...preset } = C;
-    try {
-      localStorage.setItem(defaultsKey, JSON.stringify(preset));
-    } catch {
-      return tell('브라우저 저장 공간을 확인해 줘.');
-    }
-  } else if (!(await save())) return;
   if (host.inline) {
-    updateUsage();
-    $('feedback').textContent = '저장했어. 다음에 야퍼를 열면 적용돼.';
+    settings();
+    $('feedback').textContent =
+      (all ? '모든 채팅' : '이 채팅') +
+      '에 저장했어. 채팅 ' +
+      (C.chat ? C.depth + '개' : '끔') +
+      ' · 로어북 ' +
+      (C.lore ? '켬' : '끔') +
+      ' · ' +
+      C.budget +
+      '자';
     $('autoForm').scrollTop = 0;
     return;
   }
   dismissAll();
   draw();
   if (C.on && !prior && !P.length && has(C.what, 0)) loadBatch(false, true);
-  else tell('설정을 저장했어.');
+  else tell(all ? '모든 채팅에 저장했어.' : '이 채팅에 저장했어.');
 }
 const quotaKey = 'yapper.b1.usage.' + (host?.handle || 'preview');
 function usage() {
@@ -1750,30 +1892,23 @@ async function start() {
   A = S.accounts;
   P = S.posts;
   connect();
-  let initial = {};
   try {
-    initial = JSON.parse(localStorage.getItem(defaultsKey) || '{}');
+    legacyPreset = JSON.parse(localStorage.getItem(defaultsKey) || 'null');
   } catch {}
-  C = S.config ??= {
-    on: false,
-    scroll: true,
-    minutes: 5,
-    limit: 30,
-    photoLimit: 5,
-    npc: true,
-    world: 50,
-    focus: 15,
-    chat: false,
-    lore: false,
-    lang: '한국어',
-    image: 'off',
-    model: host.model || '',
-    theme: '',
-    who: cast,
-    what: [0, 1, 2, 3, 4],
-    ...initial,
-  };
-  C = S.config = { ...extraDefaults(), ...C };
+  if ('BroadcastChannel' in window) {
+    channel = new BroadcastChannel('yapper-settings');
+    channel.onmessage = ({ data }) => {
+      if (data === sharedKey || data === localKey) refreshSettings();
+    };
+  }
+  useSettings(await settingsTransaction());
+  if (!host.valid()) return;
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) refreshSettings();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshSettings();
+  });
   if (host.inline) {
     document.body.className = 'inline dark';
     settings();
